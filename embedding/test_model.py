@@ -31,6 +31,7 @@ from embedding.model import (
     INPUT_SHAPE,
     POOLED_DIM,
     ArcFaceHead,
+    ConvStemBlock,
     DepthwiseSeparableBlock,
     SpeakerEmbedder,
     cosine_similarity,
@@ -38,8 +39,8 @@ from embedding.model import (
 )
 
 #: Exact parameter counts for the two supported embedding widths.
-PARAMS_64 = 24_779
-PARAMS_128 = 37_195
+PARAMS_64 = 24_960
+PARAMS_128 = 37_376
 
 
 def _batch(size=2, seed=0):
@@ -111,8 +112,14 @@ def test_block_rejects_invalid_channels():
 def test_embedder_channel_progression():
     model = SpeakerEmbedder()
     assert len(model.blocks) == 4
-    assert [b.depthwise.in_channels for b in model.blocks] == [1, 24, 48, 64]
-    assert [b.pointwise.out_channels for b in model.blocks] == list(CHANNELS)
+    assert isinstance(model.blocks[0], ConvStemBlock)
+    assert model.blocks[0].conv.in_channels == 1
+    assert model.blocks[0].conv.out_channels == 24
+    assert isinstance(model.blocks[1], DepthwiseSeparableBlock)
+    assert isinstance(model.blocks[2], DepthwiseSeparableBlock)
+    assert isinstance(model.blocks[3], DepthwiseSeparableBlock)
+    assert [b.depthwise.in_channels for b in model.blocks[1:]] == [24, 48, 64]
+    assert [b.pointwise.out_channels for b in model.blocks[1:]] == [48, 64, 96]
     assert CHANNELS == (24, 48, 64, 96)
 
 
@@ -130,7 +137,7 @@ def test_embedder_has_statistics_pooling_head():
 def test_embedder_convolutions_are_bias_free():
     model = SpeakerEmbedder()
     convs = [m for m in model.modules() if isinstance(m, nn.Conv2d)]
-    assert len(convs) == 8
+    assert len(convs) == 7  # 1 stem conv + 3 blocks x 2 convs
     assert all(c.bias is None for c in convs)
 
 
@@ -182,7 +189,7 @@ def test_different_inputs_give_different_embeddings():
     assert not torch.allclose(first, second, atol=1e-4)
 
 
-def test_statistics_pooling_is_mean_and_std():
+def test_avg_max_pooling_concatenates_avg_and_max():
     model = SpeakerEmbedder().eval()
     x = _batch(2)
     captured = {}
@@ -208,15 +215,43 @@ def test_statistics_pooling_is_mean_and_std():
     assert block_out.shape == (2, 96, 7, 2)
     assert pooled.shape == (2, POOLED_DIM)
 
-    mean = block_out.mean(dim=(2, 3))
-    std = block_out.std(dim=(2, 3), unbiased=False)
-    expected = torch.cat((mean, std), dim=1)
+    avg = F.adaptive_avg_pool2d(block_out, 1).flatten(1)
+    mx = F.adaptive_max_pool2d(block_out, 1).flatten(1)
+    expected = torch.cat((avg, mx), dim=1)
     assert torch.allclose(pooled, expected, atol=1e-6)
 
 
-def test_statistics_pooling_rejects_non_4d_input():
+def test_avg_max_pooling_known_values_with_negatives_and_constants():
+    # A tensor with negative values: avg and max must differ.
+    x = torch.tensor([[[[-3.0, 1.0], [2.0, -1.0]]]])  # (1, 1, 2, 2)
+    pooled = SpeakerEmbedder.avg_max_pooling(x)
+    assert pooled.shape == (1, 2)
+    assert torch.allclose(pooled[0, 0], torch.tensor([-0.25]))  # avg of [-3,1,2,-1]
+    assert torch.allclose(pooled[0, 1], torch.tensor([2.0]))   # max
+
+    # A constant tensor: avg == max.
+    c = torch.tensor([[[[4.0, 4.0], [4.0, 4.0]]]])
+    pooled_c = SpeakerEmbedder.avg_max_pooling(c)
+    assert torch.allclose(pooled_c[0, 0], torch.tensor([4.0]))
+    assert torch.allclose(pooled_c[0, 1], torch.tensor([4.0]))
+
+
+def test_avg_max_pooling_rejects_non_4d_input():
     with pytest.raises(ValueError):
-        SpeakerEmbedder.statistics_pooling(torch.randn(2, 192))
+        SpeakerEmbedder.avg_max_pooling(torch.randn(2, 192))
+
+
+def test_forward_raw_normalises_to_forward():
+    model = SpeakerEmbedder(emb_dim=64).eval()
+    x = _batch(3)
+    raw = model.forward_raw(x)
+    assert raw.shape == (3, DEFAULT_EMB_DIM)
+    assert torch.isfinite(raw).all()
+    normed = F.normalize(raw, p=2, dim=1, eps=1e-12)
+    assert torch.allclose(normed, model(x), atol=1e-6)
+    # raw is NOT unit-norm (it is the pre-normalisation tensor)
+    norms = raw.norm(p=2, dim=1)
+    assert not torch.allclose(norms, torch.ones(3), atol=1e-2)
 
 
 def test_embedder_rejects_wrong_input_rank_or_channels():

@@ -34,7 +34,7 @@ Carry forward every hardware lesson from `V1_LESSONS_LEARNED.md`:
 
 ## 3. Roadmap for Project 2
 
-- [ ] **Phase 1 — Architecture & TFLM-Safe Export Check:** Upgrade `embedding/model.py` Block 0 to `ConvStemBlock(1, 24)` and verify TFLM-native op set + int8 export (`embedding/export_tflite.py`).
+- [x] **Phase 1 — Architecture & TFLM-Safe Export Check:** Upgraded `embedding/model.py` Block 0 to `ConvStemBlock(1, 24)` (`24,960` params for 64-D), replaced `statistics_pooling` with pure-int8 `avg_max_pooling` + `forward_raw()`, built `embedding/export_tflite.py` (7 pure TFLM ops, `< 60 KiB` int8, uniform per-tensor `FULLY_CONNECTED` scales), and added the open-set + cross-session + binary `Voiceprint` validation harness (`embedding/validate_enrollment.py`, **477 passed**).
 - [ ] **Phase 2 — Multi-Speaker Training Dataset:** Prepare LibriSpeech (train-clean-100 / dev-clean) + VoxCeleb/CommonVoice + XIAO owner/impostor sessions (`embedding/dataset.py`), keeping held-out impostors + owner test sessions strictly disjoint.
 - [ ] **Phase 3 — Train & Evaluate Embedder:** Train `SpeakerEmbedder + ArcFaceHead` on Colab T4 (`embedding/train_embedding_colab.ipynb`); gate on EER (`<= 5%` on XIAO impostors saying `"banana bread"`) and verification recall (`>= 95%` at `<= 1%` FAR on impostors).
 - [ ] **Phase 4 — Int8 Quantization & Enrollment:** Quantize embedder (`< 60 KB` int8), verify cosine parity vs PyTorch (`>= 0.99`), enroll owner centroid (`3–5` clips via `embedding/enroll.py`).

@@ -3,8 +3,9 @@
 Architecture (the embedding branch of the speaker-verification pipeline)::
 
     input [B, 1, 120, 40] float32
-      -> 4 x DepthwiseSeparableBlock(1->24->48->64->96)
-      -> statistics pooling (mean || std over H, W)      -> [B, 192]
+      -> ConvStemBlock(1->24)
+      -> 3 x DepthwiseSeparableBlock(24->48->64->96)
+      -> avg-max pooling (avg || max over H, W)           -> [B, 192]
       -> Linear(192, emb_dim, bias=False)
       -> BatchNorm1d(emb_dim)
       -> L2 normalise along dim=1
@@ -15,8 +16,8 @@ softmax during training. It is not part of the exported embedding model: at
 inference only :class:`SpeakerEmbedder` runs, and verification compares two
 embeddings with :func:`cosine_similarity`.
 
-With the default ``emb_dim=64`` the embedder has 24,779 trainable parameters
-(~24 KB int8), and with ``emb_dim=128`` it has 37,195, both comfortably inside
+With the default ``emb_dim=64`` the embedder has 24,960 trainable parameters
+(~24 KB int8), and with ``emb_dim=128`` it has 37,376, both comfortably inside
 the < 100k parameter deployment budget.
 """
 
@@ -34,8 +35,7 @@ INPUT_SHAPE: tuple[int, int, int] = (1, 120, 40)
 #: Output channels of the four depthwise-separable blocks.
 CHANNELS: tuple[int, int, int, int] = (24, 48, 64, 96)
 
-#: Width of the statistics-pooled embedding: mean (96) concatenated with
-#: standard deviation (96).
+#: Width of the avg-max-pooled embedding: avg (96) concatenated with max (96).
 POOLED_DIM = CHANNELS[-1] * 2
 
 #: Default embedding size. The model also accepts 128 via ``emb_dim``.
@@ -95,6 +95,30 @@ class DepthwiseSeparableBlock(nn.Module):
         return self.pool(x)
 
 
+class ConvStemBlock(nn.Module):
+    """3x3 standard conv -> BN -> ReLU -> 2x2 pool for the single-channel stem.
+
+    A plain ``nn.Conv2d`` is used for the ``in_channels=1`` input so the stem
+    is rank-1-safe and TFLM-friendly (no depthwise group convolution on a
+    single channel).
+    """
+
+    def __init__(self, in_channels: int, out_channels: int) -> None:
+        super().__init__()
+        if in_channels <= 0 or out_channels <= 0:
+            raise ValueError("channel counts must be positive")
+
+        self.conv = nn.Conv2d(
+            in_channels, out_channels, kernel_size=3, stride=1, padding=1, bias=False
+        )
+        self.bn = nn.BatchNorm2d(out_channels)
+        self.relu = nn.ReLU(inplace=True)
+        self.pool = nn.MaxPool2d(kernel_size=2, stride=2)
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        return self.pool(self.relu(self.bn(self.conv(x))))
+
+
 class SpeakerEmbedder(nn.Module):
     """Depthwise-separable CNN that maps one 1.2 s log-mel window to an embedding.
 
@@ -123,8 +147,9 @@ class SpeakerEmbedder(nn.Module):
         self.emb_dim = emb_dim
 
         self.blocks = nn.ModuleList()
-        in_channels = INPUT_SHAPE[0]
-        for out_channels in CHANNELS:
+        self.blocks.append(ConvStemBlock(INPUT_SHAPE[0], CHANNELS[0]))
+        in_channels = CHANNELS[0]
+        for out_channels in CHANNELS[1:]:
             self.blocks.append(DepthwiseSeparableBlock(in_channels, out_channels))
             in_channels = out_channels
 
@@ -132,19 +157,23 @@ class SpeakerEmbedder(nn.Module):
         self.bn = nn.BatchNorm1d(emb_dim)
 
     @staticmethod
-    def statistics_pooling(x: torch.Tensor) -> torch.Tensor:
-        """Pool ``(B, C, H, W)`` to ``(B, 2C)`` using mean and std over H, W."""
+    def avg_max_pooling(x: torch.Tensor) -> torch.Tensor:
+        """Pool ``(B, C, H, W)`` to ``(B, 2C)`` using avg and max over H, W.
+
+        Pure-int8-friendly: no ``sqrt`` (std) so the pooled features stay in
+        the same dynamic range as the conv activations for TFLM quantisation.
+        """
         if x.ndim != 4:
             raise ValueError(f"expected a 4-D tensor, got {tuple(x.shape)}")
-        mean = x.mean(dim=(2, 3))
-        std = torch.std(x, dim=(2, 3), unbiased=False)
-        return torch.cat((mean, std), dim=1)
+        avg = F.adaptive_avg_pool2d(x, 1).flatten(1)
+        mx = F.adaptive_max_pool2d(x, 1).flatten(1)
+        return torch.cat((avg, mx), dim=1)
 
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        """Return unit-norm embeddings of shape ``(B, emb_dim)``.
+    def forward_raw(self, x: torch.Tensor) -> torch.Tensor:
+        """Return the unnormalised ``(B, emb_dim)`` tensor (the TFLite export).
 
-        ``x`` must be shaped ``(B, 1, 120, 40)``; other spatial sizes work too
-        as long as they survive the four 2x2 poolings.
+        This is the exact tensor quantised to int8; L2 norm is applied in C++
+        float32 after dequantisation.
         """
         if x.ndim != 4 or x.shape[1] != INPUT_SHAPE[0]:
             raise ValueError(
@@ -153,10 +182,18 @@ class SpeakerEmbedder(nn.Module):
             )
         for block in self.blocks:
             x = block(x)
-        x = self.statistics_pooling(x)
+        x = self.avg_max_pooling(x)
         x = self.fc(x)
         x = self.bn(x)
-        return F.normalize(x, p=2, dim=1, eps=1e-12)
+        return x
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        """Return unit-norm embeddings of shape ``(B, emb_dim)``.
+
+        ``x`` must be shaped ``(B, 1, 120, 40)``; other spatial sizes work too
+        as long as they survive the four 2x2 poolings.
+        """
+        return F.normalize(self.forward_raw(x), p=2, dim=1, eps=1e-12)
 
 
 class ArcFaceHead(nn.Module):
