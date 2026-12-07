@@ -1,0 +1,11 @@
+nul
+data/
+*.zip
+__pycache__/
+*.pyc
+.pytest_cache/
+.pio/
+firmware/compile_commands.json
+.vscode/
+.venv_export/
+runs/smoke_test/

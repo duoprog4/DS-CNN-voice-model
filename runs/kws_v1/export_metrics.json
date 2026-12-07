@@ -1,0 +1,574 @@
+{
+  "checkpoint": "runs\\exp01\\best_model.pt",
+  "threshold": 0.8760655522346497,
+  "val_int8_tuned_threshold": 0.88671875,
+  "rep_samples": 300,
+  "fp32_bytes": 97988,
+  "int8_bytes": 37552,
+  "int8_quant": {
+    "input_dtype": "<class 'numpy.int8'>",
+    "input_scale": 0.003921568859368563,
+    "input_zero_point": -128,
+    "output_dtype": "<class 'numpy.int8'>",
+    "output_scale": 0.00390625,
+    "output_zero_point": -128
+  },
+  "parity": {
+    "fp32_max_abs_diff": 1.5497207641601562e-06,
+    "int8_max_abs_diff": 0.08247983455657959,
+    "int8_mean_abs_diff": 0.008265941090600368
+  },
+  "pt_val_window": {
+    "threshold": 0.8760655522346497,
+    "recall": 0.9666666666666667,
+    "fa_per_hour": 0.0,
+    "per_bucket_fa_counts": {
+      "own_neg": 0,
+      "other_neg": 0,
+      "noise": 0,
+      "near_miss": 0
+    },
+    "per_bucket_fa_rates": {
+      "own_neg": 0.0,
+      "other_neg": 0.0,
+      "noise": 0.0,
+      "near_miss": 0.0
+    },
+    "target_fa_per_hour": 1.0,
+    "total_fa": 0,
+    "total_hours": 0.6666666666666667,
+    "n_pos": 30,
+    "n_neg": 24000,
+    "feasible": true,
+    "auc": 0.9999916666666666
+  },
+  "pt_val_stream": {
+    "threshold": 0.8760655522346497,
+    "recall": 0.8,
+    "fa_per_hour": 0.0,
+    "per_bucket_fa_counts": {
+      "own_neg": 0,
+      "other_neg": 0,
+      "noise": 0,
+      "near_miss": 0
+    },
+    "per_bucket_fa_rates": {
+      "own_neg": 0.0,
+      "other_neg": 0.0,
+      "noise": 0.0,
+      "near_miss": 0.0
+    },
+    "per_bucket_false_clips": {
+      "own_neg": 0,
+      "other_neg": 0,
+      "noise": 0,
+      "near_miss": 0
+    },
+    "per_bucket_windows": {
+      "own_neg": 1920,
+      "other_neg": 25658,
+      "noise": 9289,
+      "near_miss": 1133
+    },
+    "per_bucket_hours": {
+      "own_neg": 0.05333333333333334,
+      "other_neg": 0.7127222222222223,
+      "noise": 0.2580277777777778,
+      "near_miss": 0.03147222222222223
+    },
+    "n_pos_clips": 30,
+    "n_pos_detected": 24,
+    "n_neg_clips": 4,
+    "total_windows": 38000,
+    "total_hours": 1.0555555555555556,
+    "total_fa": 0,
+    "hop_s": 0.1,
+    "min_hits": 2,
+    "window_size": 3
+  },
+  "pt_test_window": {
+    "threshold": 0.8760655522346497,
+    "recall": 0.9545454545454546,
+    "fa_per_hour": 0.0,
+    "per_bucket_fa_counts": {
+      "own_neg": 0,
+      "other_neg": 0,
+      "noise": 0,
+      "near_miss": 0
+    },
+    "per_bucket_fa_rates": {
+      "own_neg": 0.0,
+      "other_neg": 0.0,
+      "noise": 0.0,
+      "near_miss": 0.0
+    },
+    "target_fa_per_hour": 1.0,
+    "total_fa": 0,
+    "total_hours": 0.6246944444444444,
+    "n_pos": 22,
+    "n_neg": 22489,
+    "feasible": true,
+    "auc": 1.0
+  },
+  "pt_test_stream": {
+    "threshold": 0.8760655522346497,
+    "recall": 0.9545454545454546,
+    "fa_per_hour": 0.0,
+    "per_bucket_fa_counts": {
+      "own_neg": 0,
+      "other_neg": 0,
+      "noise": 0,
+      "near_miss": 0
+    },
+    "per_bucket_fa_rates": {
+      "own_neg": 0.0,
+      "other_neg": 0.0,
+      "noise": 0.0,
+      "near_miss": 0.0
+    },
+    "per_bucket_false_clips": {
+      "own_neg": 0,
+      "other_neg": 0,
+      "noise": 0,
+      "near_miss": 0
+    },
+    "per_bucket_windows": {
+      "own_neg": 2281,
+      "other_neg": 23320,
+      "noise": 9289,
+      "near_miss": 908
+    },
+    "per_bucket_hours": {
+      "own_neg": 0.06336111111111112,
+      "other_neg": 0.6477777777777778,
+      "noise": 0.2580277777777778,
+      "near_miss": 0.025222222222222226
+    },
+    "n_pos_clips": 22,
+    "n_pos_detected": 21,
+    "n_neg_clips": 4,
+    "total_windows": 35798,
+    "total_hours": 0.994388888888889,
+    "total_fa": 0,
+    "hop_s": 0.1,
+    "min_hits": 2,
+    "window_size": 3
+  },
+  "fp32_val_window": {
+    "threshold": 0.8760655522346497,
+    "recall": 0.9666666666666667,
+    "fa_per_hour": 0.0,
+    "per_bucket_fa_counts": {
+      "own_neg": 0,
+      "other_neg": 0,
+      "noise": 0,
+      "near_miss": 0
+    },
+    "per_bucket_fa_rates": {
+      "own_neg": 0.0,
+      "other_neg": 0.0,
+      "noise": 0.0,
+      "near_miss": 0.0
+    },
+    "target_fa_per_hour": 1.0,
+    "total_fa": 0,
+    "total_hours": 0.6666666666666667,
+    "n_pos": 30,
+    "n_neg": 24000,
+    "feasible": true,
+    "auc": 0.9999916666666666
+  },
+  "fp32_val_stream": {
+    "threshold": 0.8760655522346497,
+    "recall": 0.8,
+    "fa_per_hour": 0.0,
+    "per_bucket_fa_counts": {
+      "own_neg": 0,
+      "other_neg": 0,
+      "noise": 0,
+      "near_miss": 0
+    },
+    "per_bucket_fa_rates": {
+      "own_neg": 0.0,
+      "other_neg": 0.0,
+      "noise": 0.0,
+      "near_miss": 0.0
+    },
+    "per_bucket_false_clips": {
+      "own_neg": 0,
+      "other_neg": 0,
+      "noise": 0,
+      "near_miss": 0
+    },
+    "per_bucket_windows": {
+      "own_neg": 1920,
+      "other_neg": 25658,
+      "noise": 9289,
+      "near_miss": 1133
+    },
+    "per_bucket_hours": {
+      "own_neg": 0.05333333333333334,
+      "other_neg": 0.7127222222222223,
+      "noise": 0.2580277777777778,
+      "near_miss": 0.03147222222222223
+    },
+    "n_pos_clips": 30,
+    "n_pos_detected": 24,
+    "n_neg_clips": 4,
+    "total_windows": 38000,
+    "total_hours": 1.0555555555555556,
+    "total_fa": 0,
+    "hop_s": 0.1,
+    "min_hits": 2,
+    "window_size": 3
+  },
+  "fp32_test_window": {
+    "threshold": 0.8760655522346497,
+    "recall": 0.9545454545454546,
+    "fa_per_hour": 0.0,
+    "per_bucket_fa_counts": {
+      "own_neg": 0,
+      "other_neg": 0,
+      "noise": 0,
+      "near_miss": 0
+    },
+    "per_bucket_fa_rates": {
+      "own_neg": 0.0,
+      "other_neg": 0.0,
+      "noise": 0.0,
+      "near_miss": 0.0
+    },
+    "target_fa_per_hour": 1.0,
+    "total_fa": 0,
+    "total_hours": 0.6246944444444444,
+    "n_pos": 22,
+    "n_neg": 22489,
+    "feasible": true,
+    "auc": 1.0
+  },
+  "fp32_test_stream": {
+    "threshold": 0.8760655522346497,
+    "recall": 0.9545454545454546,
+    "fa_per_hour": 0.0,
+    "per_bucket_fa_counts": {
+      "own_neg": 0,
+      "other_neg": 0,
+      "noise": 0,
+      "near_miss": 0
+    },
+    "per_bucket_fa_rates": {
+      "own_neg": 0.0,
+      "other_neg": 0.0,
+      "noise": 0.0,
+      "near_miss": 0.0
+    },
+    "per_bucket_false_clips": {
+      "own_neg": 0,
+      "other_neg": 0,
+      "noise": 0,
+      "near_miss": 0
+    },
+    "per_bucket_windows": {
+      "own_neg": 2281,
+      "other_neg": 23320,
+      "noise": 9289,
+      "near_miss": 908
+    },
+    "per_bucket_hours": {
+      "own_neg": 0.06336111111111112,
+      "other_neg": 0.6477777777777778,
+      "noise": 0.2580277777777778,
+      "near_miss": 0.025222222222222226
+    },
+    "n_pos_clips": 22,
+    "n_pos_detected": 21,
+    "n_neg_clips": 4,
+    "total_windows": 35798,
+    "total_hours": 0.994388888888889,
+    "total_fa": 0,
+    "hop_s": 0.1,
+    "min_hits": 2,
+    "window_size": 3
+  },
+  "int8_val_window": {
+    "threshold": 0.8760655522346497,
+    "recall": 0.9666666666666667,
+    "fa_per_hour": 1.4999999999999998,
+    "per_bucket_fa_counts": {
+      "own_neg": 0,
+      "other_neg": 0,
+      "noise": 1,
+      "near_miss": 0
+    },
+    "per_bucket_fa_rates": {
+      "own_neg": 0.0,
+      "other_neg": 0.0,
+      "noise": 6.153846153846153,
+      "near_miss": 0.0
+    },
+    "target_fa_per_hour": 1.0,
+    "total_fa": 1,
+    "total_hours": 0.6666666666666667,
+    "n_pos": 30,
+    "n_neg": 24000,
+    "feasible": false,
+    "auc": 0.9999847222222222
+  },
+  "int8_val_stream": {
+    "threshold": 0.8760655522346497,
+    "recall": 0.8333333333333334,
+    "fa_per_hour": 0.0,
+    "per_bucket_fa_counts": {
+      "own_neg": 0,
+      "other_neg": 0,
+      "noise": 0,
+      "near_miss": 0
+    },
+    "per_bucket_fa_rates": {
+      "own_neg": 0.0,
+      "other_neg": 0.0,
+      "noise": 0.0,
+      "near_miss": 0.0
+    },
+    "per_bucket_false_clips": {
+      "own_neg": 0,
+      "other_neg": 0,
+      "noise": 0,
+      "near_miss": 0
+    },
+    "per_bucket_windows": {
+      "own_neg": 1920,
+      "other_neg": 25658,
+      "noise": 9289,
+      "near_miss": 1133
+    },
+    "per_bucket_hours": {
+      "own_neg": 0.05333333333333334,
+      "other_neg": 0.7127222222222223,
+      "noise": 0.2580277777777778,
+      "near_miss": 0.03147222222222223
+    },
+    "n_pos_clips": 30,
+    "n_pos_detected": 25,
+    "n_neg_clips": 4,
+    "total_windows": 38000,
+    "total_hours": 1.0555555555555556,
+    "total_fa": 0,
+    "hop_s": 0.1,
+    "min_hits": 2,
+    "window_size": 3
+  },
+  "int8_test_window": {
+    "threshold": 0.8760655522346497,
+    "recall": 0.9545454545454546,
+    "fa_per_hour": 0.0,
+    "per_bucket_fa_counts": {
+      "own_neg": 0,
+      "other_neg": 0,
+      "noise": 0,
+      "near_miss": 0
+    },
+    "per_bucket_fa_rates": {
+      "own_neg": 0.0,
+      "other_neg": 0.0,
+      "noise": 0.0,
+      "near_miss": 0.0
+    },
+    "target_fa_per_hour": 1.0,
+    "total_fa": 0,
+    "total_hours": 0.6246944444444444,
+    "n_pos": 22,
+    "n_neg": 22489,
+    "feasible": true,
+    "auc": 1.0
+  },
+  "int8_test_stream": {
+    "threshold": 0.8760655522346497,
+    "recall": 0.9545454545454546,
+    "fa_per_hour": 0.0,
+    "per_bucket_fa_counts": {
+      "own_neg": 0,
+      "other_neg": 0,
+      "noise": 0,
+      "near_miss": 0
+    },
+    "per_bucket_fa_rates": {
+      "own_neg": 0.0,
+      "other_neg": 0.0,
+      "noise": 0.0,
+      "near_miss": 0.0
+    },
+    "per_bucket_false_clips": {
+      "own_neg": 0,
+      "other_neg": 0,
+      "noise": 0,
+      "near_miss": 0
+    },
+    "per_bucket_windows": {
+      "own_neg": 2281,
+      "other_neg": 23320,
+      "noise": 9289,
+      "near_miss": 908
+    },
+    "per_bucket_hours": {
+      "own_neg": 0.06336111111111112,
+      "other_neg": 0.6477777777777778,
+      "noise": 0.2580277777777778,
+      "near_miss": 0.025222222222222226
+    },
+    "n_pos_clips": 22,
+    "n_pos_detected": 21,
+    "n_neg_clips": 4,
+    "total_windows": 35798,
+    "total_hours": 0.994388888888889,
+    "total_fa": 0,
+    "hop_s": 0.1,
+    "min_hits": 2,
+    "window_size": 3
+  },
+  "int8_val_tuned_window": {
+    "threshold": 0.88671875,
+    "recall": 0.9666666666666667,
+    "fa_per_hour": 0.0,
+    "per_bucket_fa_counts": {
+      "own_neg": 0,
+      "other_neg": 0,
+      "noise": 0,
+      "near_miss": 0
+    },
+    "per_bucket_fa_rates": {
+      "own_neg": 0.0,
+      "other_neg": 0.0,
+      "noise": 0.0,
+      "near_miss": 0.0
+    },
+    "target_fa_per_hour": 1.0,
+    "total_fa": 0,
+    "total_hours": 0.6666666666666667,
+    "n_pos": 30,
+    "n_neg": 24000,
+    "feasible": true,
+    "auc": 0.9999847222222222
+  },
+  "int8_val_tuned_stream": {
+    "threshold": 0.88671875,
+    "recall": 0.8333333333333334,
+    "fa_per_hour": 0.0,
+    "per_bucket_fa_counts": {
+      "own_neg": 0,
+      "other_neg": 0,
+      "noise": 0,
+      "near_miss": 0
+    },
+    "per_bucket_fa_rates": {
+      "own_neg": 0.0,
+      "other_neg": 0.0,
+      "noise": 0.0,
+      "near_miss": 0.0
+    },
+    "per_bucket_false_clips": {
+      "own_neg": 0,
+      "other_neg": 0,
+      "noise": 0,
+      "near_miss": 0
+    },
+    "per_bucket_windows": {
+      "own_neg": 1920,
+      "other_neg": 25658,
+      "noise": 9289,
+      "near_miss": 1133
+    },
+    "per_bucket_hours": {
+      "own_neg": 0.05333333333333334,
+      "other_neg": 0.7127222222222223,
+      "noise": 0.2580277777777778,
+      "near_miss": 0.03147222222222223
+    },
+    "n_pos_clips": 30,
+    "n_pos_detected": 25,
+    "n_neg_clips": 4,
+    "total_windows": 38000,
+    "total_hours": 1.0555555555555556,
+    "total_fa": 0,
+    "hop_s": 0.1,
+    "min_hits": 2,
+    "window_size": 3
+  },
+  "int8_test_tuned_window": {
+    "threshold": 0.88671875,
+    "recall": 0.9545454545454546,
+    "fa_per_hour": 0.0,
+    "per_bucket_fa_counts": {
+      "own_neg": 0,
+      "other_neg": 0,
+      "noise": 0,
+      "near_miss": 0
+    },
+    "per_bucket_fa_rates": {
+      "own_neg": 0.0,
+      "other_neg": 0.0,
+      "noise": 0.0,
+      "near_miss": 0.0
+    },
+    "target_fa_per_hour": 1.0,
+    "total_fa": 0,
+    "total_hours": 0.6246944444444444,
+    "n_pos": 22,
+    "n_neg": 22489,
+    "feasible": true,
+    "auc": 1.0
+  },
+  "int8_test_tuned_stream": {
+    "threshold": 0.88671875,
+    "recall": 0.9545454545454546,
+    "fa_per_hour": 0.0,
+    "per_bucket_fa_counts": {
+      "own_neg": 0,
+      "other_neg": 0,
+      "noise": 0,
+      "near_miss": 0
+    },
+    "per_bucket_fa_rates": {
+      "own_neg": 0.0,
+      "other_neg": 0.0,
+      "noise": 0.0,
+      "near_miss": 0.0
+    },
+    "per_bucket_false_clips": {
+      "own_neg": 0,
+      "other_neg": 0,
+      "noise": 0,
+      "near_miss": 0
+    },
+    "per_bucket_windows": {
+      "own_neg": 2281,
+      "other_neg": 23320,
+      "noise": 9289,
+      "near_miss": 908
+    },
+    "per_bucket_hours": {
+      "own_neg": 0.06336111111111112,
+      "other_neg": 0.6477777777777778,
+      "noise": 0.2580277777777778,
+      "near_miss": 0.025222222222222226
+    },
+    "n_pos_clips": 22,
+    "n_pos_detected": 21,
+    "n_neg_clips": 4,
+    "total_windows": 35798,
+    "total_hours": 0.994388888888889,
+    "total_fa": 0,
+    "hop_s": 0.1,
+    "min_hits": 2,
+    "window_size": 3
+  },
+  "gate": {
+    "size_ok": true,
+    "fp32_parity_ok": true,
+    "window_recall_drop": 0.0,
+    "stream_recall_drop": 0.0,
+    "window_ok": true,
+    "stream_ok": true,
+    "passed": true
+  }
+}
