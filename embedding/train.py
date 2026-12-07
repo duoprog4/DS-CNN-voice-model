@@ -59,6 +59,10 @@ from embedding.dataset import (
 )
 from embedding.enroll import compute_centroid
 from embedding.evaluate import compute_eer, evaluate_owner_verification
+from embedding.validate_enrollment import (
+    evaluate_cross_session_enrollment,
+    evaluate_open_set_speakers,
+)
 from embedding.model import (
     DEFAULT_EMB_DIM,
     DEFAULT_MARGIN,
@@ -435,6 +439,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "(0 disables)",
     )
     parser.add_argument("--num-workers", type=int, default=0)
+    parser.add_argument(
+        "--exclude-owner-from-train",
+        action="store_true",
+        help="hold out owner and XIAO impostors (imp_*) from training for strict "
+        "zero-shot open-set enrollment validation on test",
+    )
     args = parser.parse_args(argv)
 
     if args.emb_dim <= 0:
@@ -465,12 +475,32 @@ def main(argv: list[str] | None = None) -> int:
     out_dir.mkdir(parents=True, exist_ok=True)
 
     records = _load_records(args)
-    splits = split_speakers(
-        records,
-        val_speakers=args.val_speakers,
-        test_speakers=args.test_speakers,
-        seed=args.seed,
-    )
+    if args.exclude_owner_from_train:
+        held_out_xiao = [
+            r for r in records
+            if str(r.get("speaker_id", "")) == OWNER_SPEAKER
+            or str(r.get("session", "")).startswith("imp_")
+        ]
+        public_pool = [
+            r for r in records
+            if str(r.get("speaker_id", "")) != OWNER_SPEAKER
+            and not str(r.get("session", "")).startswith("imp_")
+        ]
+        splits = split_speakers(
+            public_pool,
+            val_speakers=args.val_speakers,
+            test_speakers=args.test_speakers,
+            keep_speakers_in_eval=(),
+            seed=args.seed,
+        )
+        splits["test"] = list(splits["test"]) + held_out_xiao
+    else:
+        splits = split_speakers(
+            records,
+            val_speakers=args.val_speakers,
+            test_speakers=args.test_speakers,
+            seed=args.seed,
+        )
     if not splits["train"]:
         raise SystemExit("speaker split produced an empty training set")
     if not splits["val"]:
@@ -479,7 +509,21 @@ def main(argv: list[str] | None = None) -> int:
             "or increase --val-speakers"
         )
 
-    train_augment = AugmentPipeline(enabled=True, sample_rate=16000)
+    # Preserve vocal pitch & formant identity: disable pitch/speed warping for speaker ID.
+    train_augment = AugmentPipeline(
+        enabled=True,
+        sample_rate=16000,
+        gain_db=(-10.0, 8.0),
+        p_gain=0.6,
+        p_speed=0.0,
+        p_pitch=0.0,
+        p_time_shift=0.5,
+        p_spec=0.5,
+        spec_max_freq_masks=1,
+        spec_max_freq_width=6,
+        spec_max_time_masks=1,
+        spec_max_time_width=10,
+    )
     train_dataset = SpeakerDataset(
         splits["train"],
         split="train",
@@ -719,11 +763,57 @@ def main(argv: list[str] | None = None) -> int:
         val_cache,
     )
     final_test: dict[str, Any] | None = None
-    if test_cache is not None:
-        final_test = _evaluate_embeddings(
-            _embed_mels(embedder, test_cache.mels, device, args.batch_size),
-            test_cache,
+    enrollment_validation: dict[str, Any] | None = None
+    if test_cache is not None and test_dataset is not None:
+        test_embs = _embed_mels(embedder, test_cache.mels, device, args.batch_size)
+        final_test = _evaluate_embeddings(test_embs, test_cache)
+
+        frozen_thr = (
+            float(best_metrics["threshold"])
+            if best_metrics["threshold"] is not None
+            else FALLBACK_THRESHOLD
         )
+        owner_by_session: dict[str, list[np.ndarray]] = {}
+        same_phrase_imps: list[np.ndarray] = []
+        general_imps: list[np.ndarray] = []
+        unseen_by_speaker: dict[str, list[np.ndarray]] = {}
+
+        for emb, rec in zip(test_embs, test_dataset.records):
+            spk = str(rec.get("speaker_id", ""))
+            sess = str(rec.get("session", ""))
+            if spk == OWNER_SPEAKER:
+                owner_by_session.setdefault(sess or "default", []).append(emb)
+            else:
+                unseen_by_speaker.setdefault(spk, []).append(emb)
+                if sess.startswith("imp_"):
+                    same_phrase_imps.append(emb)
+                else:
+                    general_imps.append(emb)
+
+        enrollment_validation = {}
+        if len(owner_by_session) >= 2 and general_imps:
+            enrollment_validation["cross_session_owner"] = (
+                evaluate_cross_session_enrollment(
+                    owner_embeddings_by_session={
+                        s: np.stack(v, axis=0) for s, v in owner_by_session.items()
+                    },
+                    general_impostor_embeddings=np.stack(general_imps, axis=0),
+                    same_phrase_impostor_embeddings=(
+                        np.stack(same_phrase_imps, axis=0) if same_phrase_imps else None
+                    ),
+                    enroll_counts=(3, 5),
+                    threshold=frozen_thr,
+                )
+            )
+        eligible_unseen = {
+            s: np.stack(v, axis=0)
+            for s, v in unseen_by_speaker.items()
+            if len(v) > 3
+        }
+        if len(eligible_unseen) >= 2:
+            enrollment_validation["open_set_unseen"] = evaluate_open_set_speakers(
+                eligible_unseen, enroll_k=3
+            )
 
     duration_s = (datetime.now(UTC) - started).total_seconds()
     report = {
@@ -774,6 +864,7 @@ def main(argv: list[str] | None = None) -> int:
         },
         "val": final_val,
         "test": final_test,
+        "enrollment_validation": enrollment_validation,
     }
 
     metrics_path = out_dir / "metrics.json"
@@ -794,6 +885,19 @@ def main(argv: list[str] | None = None) -> int:
             f"test EER {float(final_test['eer']):.4f} "
             f"(AUC {float(final_test['roc_auc']):.4f})"
         )
+    if enrollment_validation:
+        cso = enrollment_validation.get("cross_session_owner")
+        if cso:
+            print(f"cross-session owner gate: {cso.get('gate')}")
+        osu = enrollment_validation.get("open_set_unseen")
+        if osu:
+            tar1 = osu["tar_at_1pct_far"]
+            tar1_val = tar1["tar"] if isinstance(tar1, dict) else float(tar1)
+            print(
+                f"open-set unseen ({osu['n_speakers']} spk): "
+                f"EER={osu['eer']:.4f} TAR@1%FAR={tar1_val:.4f} "
+                f"passed={osu['passed']}"
+            )
     print(f"wrote {out_dir / 'best_embedder.pt'}")
     print(f"wrote {metrics_path}")
     return 0
