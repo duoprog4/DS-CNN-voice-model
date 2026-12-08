@@ -229,6 +229,83 @@ static void handle_serial_vtest() {
 }
 
 // ---------------------------------------------------------------------------
+// 'W' — Full 2-stage serial verification (KWS + Embedder parity test).
+// Protocol: READY -> host sends 76,800 float32 samples -> device runs Stage 1
+// and Stage 2 -> prints WTEST,<kws_prob>,<cos_sim>,<feat_us>,<kws_inf_us>,<emb_inf_us>.
+// ---------------------------------------------------------------------------
+static void handle_serial_wtest() {
+    Serial.read();  // consume 'W'
+
+    if (!g_test_audio || !g_test_mel) {
+        Serial.println("WTEST unavailable: PSRAM buffers not allocated");
+        return;
+    }
+
+    Serial.println("READY");
+    Serial.flush();
+
+    const size_t want = static_cast<size_t>(kws::kWindowSamples) * sizeof(float);
+    const size_t got = recv_block(g_test_audio, want, 3000);
+    if (got != want) {
+        Serial.printf("WTEST aborted: got %u of %u bytes\n",
+                      static_cast<unsigned>(got), static_cast<unsigned>(want));
+        return;
+    }
+
+    uint32_t t_feat = micros();
+    g_mel.compute_window(g_test_audio, g_test_mel);
+    uint32_t feat_us = micros() - t_feat;
+
+    // --- Stage 1: KWS inference -------------------------------------------
+    const float kws_scale = g_kws_in->params.scale;
+    const int32_t kws_zp = g_kws_in->params.zero_point;
+    for (int f = 0; f < kws::kNumFrames; ++f) {
+        for (int m = 0; m < kws::kNumMels; ++m) {
+            g_kws_in->data.int8[f * kws::kNumMels + m] =
+                kws::LogMelExtractor::quantize_mel(
+                    g_test_mel[f * kws::kNumMels + m], kws_scale, kws_zp);
+        }
+    }
+
+    uint32_t t_kws = micros();
+    const TfLiteStatus kws_st = g_kws_interp->Invoke();
+    uint32_t kws_inf_us = micros() - t_kws;
+    if (kws_st != kTfLiteOk) {
+        Serial.println("WTEST aborted: KWS Invoke failed");
+        return;
+    }
+    const float kws_prob = kws::LogMelExtractor::dequantize_prob(
+        g_kws_out->data.int8[0], g_kws_out->params.scale, g_kws_out->params.zero_point);
+
+    // --- Stage 2: SpeakerEmbedder inference -------------------------------
+    const float emb_scale = g_emb_in->params.scale;
+    const int32_t emb_zp = g_emb_in->params.zero_point;
+    for (int f = 0; f < kws::kNumFrames; ++f) {
+        for (int m = 0; m < kws::kNumMels; ++m) {
+            g_emb_in->data.int8[f * kws::kNumMels + m] =
+                kws::LogMelExtractor::quantize_mel(
+                    g_test_mel[f * kws::kNumMels + m], emb_scale, emb_zp);
+        }
+    }
+
+    uint32_t t_emb = micros();
+    const TfLiteStatus emb_st = g_emb_interp->Invoke();
+    uint32_t emb_inf_us = micros() - t_emb;
+    if (emb_st != kTfLiteOk) {
+        Serial.println("WTEST aborted: Embedder Invoke failed");
+        return;
+    }
+    dequantize_embedding(g_clip_emb, kws::kEmbDim);
+    const float cos_sim = kws::cosine_dot(g_clip_emb, g_voiceprint.centroid, g_voiceprint.emb_dim);
+
+    Serial.printf("WTEST,%.6f,%.6f,%lu,%lu,%lu\n",
+                  kws_prob, cos_sim,
+                  static_cast<unsigned long>(feat_us),
+                  static_cast<unsigned long>(kws_inf_us),
+                  static_cast<unsigned long>(emb_inf_us));
+}
+
+// ---------------------------------------------------------------------------
 // 'E' — Enroll a new owner voiceprint from serial float32 clips.
 // Protocol: READY -> host sends uint8 n_clips (1..10) -> for each clip the
 // device sends "CLIP" and receives 76,800 bytes (1024-byte 'K' ACKs) -> embed
@@ -608,6 +685,7 @@ void loop() {
     while (Serial.available() > 0) {
         const int pk = Serial.peek();
         if (pk == 'V') { handle_serial_vtest(); return; }
+        if (pk == 'W') { handle_serial_wtest(); return; }
         if (pk == 'E') { handle_serial_enroll(); return; }
         if (pk == 'M' || pk == 'm') { handle_serial_mic_enroll(); return; }
         if (pk == 'R' || pk == 'r') { handle_serial_reset(); return; }
@@ -623,6 +701,7 @@ void loop() {
             if (Serial.available() > 0) {
                 const int pk = Serial.peek();
                 if (pk == 'V') { handle_serial_vtest(); return; }
+                if (pk == 'W') { handle_serial_wtest(); return; }
                 if (pk == 'E') { handle_serial_enroll(); return; }
                 if (pk == 'M' || pk == 'm') { handle_serial_mic_enroll(); return; }
                 if (pk == 'R' || pk == 'r') { handle_serial_reset(); return; }

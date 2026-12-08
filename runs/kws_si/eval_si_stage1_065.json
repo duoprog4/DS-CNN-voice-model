@@ -1,0 +1,132 @@
+{
+  "split": "test",
+  "threshold": 0.65,
+  "tflite": "runs\\kws_si\\model_int8.tflite",
+  "manifest": "data\\kws_si\\manifest.csv",
+  "num_clips": 717,
+  "skipped": 0,
+  "buckets": {
+    "owner_pos": {
+      "n": 22,
+      "hits": 19,
+      "rate": 0.8636363636363636,
+      "min_p": 0.578125,
+      "mean_p": 0.8345170454545454,
+      "max_p": 0.95703125
+    },
+    "tts_pos": {
+      "n": 63,
+      "hits": 59,
+      "rate": 0.9365079365079365,
+      "min_p": 0.23046875,
+      "mean_p": 0.9124503968253969,
+      "max_p": 0.98828125
+    },
+    "owner_near_miss": {
+      "n": 34,
+      "hits": 3,
+      "rate": 0.08823529411764706,
+      "min_p": 0.0,
+      "mean_p": 0.18543198529411764,
+      "max_p": 0.9453125
+    },
+    "tts_near_miss": {
+      "n": 63,
+      "hits": 0,
+      "rate": 0.0,
+      "min_p": 0.0,
+      "mean_p": 0.0935639880952381,
+      "max_p": 0.34765625
+    },
+    "own_neg": {
+      "n": 76,
+      "hits": 0,
+      "rate": 0.0,
+      "min_p": 0.0,
+      "mean_p": 0.034590871710526314,
+      "max_p": 0.4453125
+    },
+    "other_neg": {
+      "n": 309,
+      "hits": 0,
+      "rate": 0.0,
+      "min_p": 0.0,
+      "mean_p": 0.021566545307443365,
+      "max_p": 0.23828125
+    },
+    "noise": {
+      "n": 150,
+      "hits": 0,
+      "rate": 0.0,
+      "min_p": 0.0,
+      "mean_p": 0.035416666666666666,
+      "max_p": 0.1640625
+    }
+  },
+  "positive_sessions": {
+    "session_03": {
+      "n": 22,
+      "hits": 19,
+      "rate": 0.8636363636363636,
+      "min_p": 0.578125,
+      "mean_p": 0.8345170454545454,
+      "max_p": 0.95703125
+    },
+    "tts_en_ca_liamneural": {
+      "n": 9,
+      "hits": 9,
+      "rate": 1.0,
+      "min_p": 0.91796875,
+      "mean_p": 0.9631076388888888,
+      "max_p": 0.984375
+    },
+    "tts_en_gb_sonianeural": {
+      "n": 9,
+      "hits": 9,
+      "rate": 1.0,
+      "min_p": 0.9375,
+      "mean_p": 0.9713541666666666,
+      "max_p": 0.98828125
+    },
+    "tts_en_gb_thomasneural": {
+      "n": 9,
+      "hits": 9,
+      "rate": 1.0,
+      "min_p": 0.71875,
+      "mean_p": 0.9014756944444444,
+      "max_p": 0.94921875
+    },
+    "tts_en_nz_mollyneural": {
+      "n": 9,
+      "hits": 9,
+      "rate": 1.0,
+      "min_p": 0.96484375,
+      "mean_p": 0.9765625,
+      "max_p": 0.984375
+    },
+    "tts_en_us_brianneural": {
+      "n": 9,
+      "hits": 9,
+      "rate": 1.0,
+      "min_p": 0.953125,
+      "mean_p": 0.9639756944444444,
+      "max_p": 0.97265625
+    },
+    "tts_en_us_michelleneural": {
+      "n": 9,
+      "hits": 9,
+      "rate": 1.0,
+      "min_p": 0.96875,
+      "mean_p": 0.9809027777777778,
+      "max_p": 0.98828125
+    },
+    "tts_en_za_lukeneural": {
+      "n": 9,
+      "hits": 5,
+      "rate": 0.5555555555555556,
+      "min_p": 0.23046875,
+      "mean_p": 0.6297743055555556,
+      "max_p": 0.87890625
+    }
+  }
+}
