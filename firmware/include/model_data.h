@@ -7,7 +7,7 @@ namespace kws {
 
 constexpr const char* kModelVersion = "dscnn-20261208T074111Z-seed42";
 constexpr const char* kManifestSha256 = "e8960a49afc134c48db625e67aa5b4cbf1855221ffc9298d029fdc4e67080a45";
-constexpr float kTriggerThreshold = 0.60f;  // Stage-1 SI operating point (95.45% owner + 95.24% unseen-voice recall, 0% FA on speech/noise; gated by Stage-2 SpeakerEmbedder)
+constexpr float kTriggerThreshold = 0.78f;  // Stage-1 SI operating point (tighter near-miss rejection while keeping strong owner + unseen-voice recall; gated by Stage-2 SpeakerEmbedder)
 constexpr int kTriggerMinHits = 2;
 constexpr int kTriggerWindowSize = 3;
 constexpr float kInputScale = 0.00392156886f;
