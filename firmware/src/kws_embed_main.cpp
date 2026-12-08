@@ -313,6 +313,128 @@ static void handle_serial_enroll() {
 }
 
 // ---------------------------------------------------------------------------
+// 'M' — Live mic enrollment directly in the serial monitor (5 clips -> NVS).
+// ---------------------------------------------------------------------------
+static void handle_serial_mic_enroll() {
+    Serial.read();  // consume 'M' / 'm'
+    while (Serial.available() > 0 && (Serial.peek() == '\r' || Serial.peek() == '\n')) {
+        Serial.read();
+    }
+
+    if (!g_test_audio || !g_test_mel) {
+        Serial.println("MIC ENROLL unavailable: PSRAM buffers not allocated");
+        return;
+    }
+
+    constexpr int kLiveClips = 5;
+    std::memset(g_sum_emb, 0, sizeof(g_sum_emb));
+    Serial.println("=== LIVE MIC ENROLLMENT (5 clips) ===");
+    Serial.println("Say \"banana bread\" when prompted (press 'X' to cancel).");
+
+    int c = 0;
+    while (c < kLiveClips) {
+        if (Serial.available() > 0) {
+            const int ch = Serial.read();
+            if (ch == 'X' || ch == 'x') {
+#ifdef LED_BUILTIN
+                digitalWrite(LED_BUILTIN, HIGH);
+#endif
+                Serial.println("MIC ENROLL cancelled");
+                return;
+            }
+        }
+
+        Serial.printf("Clip %d/%d: get ready...\n", c + 1, kLiveClips);
+        Serial.flush();
+
+        // Drain stale I2S audio for 700 ms while keeping HPF warm.
+        const uint32_t warm_end = millis() + 700;
+        while (millis() < warm_end) {
+            const int s = g_i2s.read();
+            if (s != -1) {
+                (void)g_hpf.process_float(static_cast<int16_t>(s));
+            } else {
+                delay(1);
+            }
+        }
+
+        Serial.printf("Clip %d/%d: SPEAK NOW (1.2s)...\n", c + 1, kLiveClips);
+        Serial.flush();
+#ifdef LED_BUILTIN
+        digitalWrite(LED_BUILTIN, LOW);  // LED on while recording
+#endif
+
+        double sq_sum = 0.0;
+        for (int i = 0; i < kws::kWindowSamples; ++i) {
+            int s = g_i2s.read();
+            while (s == -1) {
+                delay(1);
+                s = g_i2s.read();
+            }
+            const float v = g_hpf.process_float(static_cast<int16_t>(s));
+            g_test_audio[i] = v;
+            sq_sum += static_cast<double>(v) * v;
+        }
+#ifdef LED_BUILTIN
+        digitalWrite(LED_BUILTIN, HIGH);  // LED off
+#endif
+
+        const float rms = static_cast<float>(std::sqrt(sq_sum / kws::kWindowSamples));
+        if (rms < 0.005f) {
+            Serial.printf("Clip %d/%d too quiet (rms=%.4f), retrying...\n",
+                          c + 1, kLiveClips, rms);
+            continue;
+        }
+
+        g_mel.compute_window(g_test_audio, g_test_mel);
+        const float scale = g_emb_in->params.scale;
+        const int32_t zp = g_emb_in->params.zero_point;
+        for (int f = 0; f < kws::kNumFrames; ++f) {
+            for (int m = 0; m < kws::kNumMels; ++m) {
+                g_emb_in->data.int8[f * kws::kNumMels + m] =
+                    kws::LogMelExtractor::quantize_mel(
+                        g_test_mel[f * kws::kNumMels + m], scale, zp);
+            }
+        }
+
+        const uint32_t t0 = micros();
+        const TfLiteStatus st = g_emb_interp->Invoke();
+        const uint32_t emb_us = micros() - t0;
+        if (st != kTfLiteOk) {
+            Serial.println("MIC ENROLL aborted: embedder Invoke failed");
+            return;
+        }
+
+        dequantize_embedding(g_clip_emb, kws::kEmbDim);
+        for (int i = 0; i < kws::kEmbDim; ++i) {
+            g_sum_emb[i] += g_clip_emb[i];
+        }
+        ++c;
+        Serial.printf("Clip %d/%d captured (rms=%.4f, emb=%lu ms)\n",
+                      c, kLiveClips, rms, static_cast<unsigned long>(emb_us / 1000));
+    }
+
+    const float inv = 1.0f / static_cast<float>(kLiveClips);
+    for (int i = 0; i < kws::kEmbDim; ++i) {
+        g_voiceprint.centroid[i] = g_sum_emb[i] * inv;
+    }
+    kws::l2_normalize(g_voiceprint.centroid, kws::kEmbDim);
+    g_voiceprint.num_clips = kLiveClips;
+    g_voiceprint_from_nvs = true;
+
+    if (kws::voiceprint_nvs_save(g_voiceprint)) {
+        Serial.printf("=== ENROLLED %d LIVE CLIPS -> SAVED TO NVS (thr=%.4f) ===\n",
+                      kLiveClips, g_voiceprint.threshold);
+    } else {
+        Serial.println("MIC ENROLL: NVS save failed (centroid kept in RAM only)");
+    }
+
+    g_latch.reset();
+    g_frames_collected = 0;
+    g_frames_since_infer = 0;
+}
+
+// ---------------------------------------------------------------------------
 // 'R' — Reset the voiceprint to the baked default.
 // ---------------------------------------------------------------------------
 static void handle_serial_reset() {
@@ -468,6 +590,7 @@ void setup() {
                   g_emb_in->params.scale, static_cast<int>(g_emb_in->params.zero_point),
                   g_emb_out->params.scale, static_cast<int>(g_emb_out->params.zero_point));
     Serial.printf("psram test buffers: audio=%p mel=%p\n", g_test_audio, g_test_mel);
+    Serial.println("Commands: M=live mic enroll (5 clips -> NVS), R=reset NVS");
     Serial.println("KWS+EMBED ready");
 }
 
@@ -482,11 +605,13 @@ void loop() {
 #endif
 
     // Serial commands take priority over streaming.
-    if (Serial.available() > 0) {
+    while (Serial.available() > 0) {
         const int pk = Serial.peek();
         if (pk == 'V') { handle_serial_vtest(); return; }
         if (pk == 'E') { handle_serial_enroll(); return; }
-        if (pk == 'R') { handle_serial_reset(); return; }
+        if (pk == 'M' || pk == 'm') { handle_serial_mic_enroll(); return; }
+        if (pk == 'R' || pk == 'r') { handle_serial_reset(); return; }
+        Serial.read();  // discard stray whitespace/newlines
     }
 
     // Capture one 160-sample hop (10 ms) before shifting the 400-sample window.
@@ -499,7 +624,9 @@ void loop() {
                 const int pk = Serial.peek();
                 if (pk == 'V') { handle_serial_vtest(); return; }
                 if (pk == 'E') { handle_serial_enroll(); return; }
-                if (pk == 'R') { handle_serial_reset(); return; }
+                if (pk == 'M' || pk == 'm') { handle_serial_mic_enroll(); return; }
+                if (pk == 'R' || pk == 'r') { handle_serial_reset(); return; }
+                Serial.read();
             }
             s = g_i2s.read();
         }
