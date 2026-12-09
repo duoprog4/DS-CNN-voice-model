@@ -64,6 +64,8 @@ public:
     TriggerLatch(float threshold, int min_hits = 2, int window_size = 3);
 
     void reset();
+    void set_threshold(float threshold);
+    float threshold() const;
     bool update(float prob);
     bool is_latched() const;
 

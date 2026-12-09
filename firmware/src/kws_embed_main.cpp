@@ -11,6 +11,7 @@
 #include "esp_heap_caps.h"
 #include <cstring>
 #include <cmath>
+#include <cstdlib>
 
 #include <ESP_TF.h>
 #include "tensorflow/lite/micro/micro_mutable_op_resolver.h"
@@ -523,6 +524,48 @@ static void handle_serial_reset() {
 }
 
 // ---------------------------------------------------------------------------
+// 'K' — Query or live-tune Stage-1 KWS trigger threshold (RAM only, e.g. K0.50).
+// ---------------------------------------------------------------------------
+static void handle_serial_kws_threshold() {
+    Serial.read();  // consume 'K' / 'k'
+    char buf[24];
+    size_t len = 0;
+    const uint32_t t_start = millis();
+    while (len + 1 < sizeof(buf) && (millis() - t_start) < 150) {
+        if (Serial.available() > 0) {
+            const int ch = Serial.read();
+            if (ch == '\n' || ch == '\r') {
+                break;
+            }
+            buf[len++] = static_cast<char>(ch);
+        } else {
+            delay(2);
+        }
+    }
+    buf[len] = '\0';
+
+    char* p = buf;
+    while (*p == ' ' || *p == '\t' || *p == '=') {
+        ++p;
+    }
+    if (*p == '\0') {
+        Serial.printf("KWS_THR=%.4f\n", g_latch.threshold());
+        return;
+    }
+
+    char* endptr = nullptr;
+    const float val = std::strtof(p, &endptr);
+    if (endptr == p || !std::isfinite(val) || val < 0.05f || val > 0.99f) {
+        Serial.printf("KWS_THR invalid (use 0.05..0.99, current=%.4f)\n",
+                      g_latch.threshold());
+        return;
+    }
+
+    g_latch.set_threshold(val);
+    Serial.printf("KWS_THR=%.4f\n", g_latch.threshold());
+}
+
+// ---------------------------------------------------------------------------
 void setup() {
     Serial.setRxBufferSize(4096);
     Serial.begin(115200);
@@ -660,6 +703,8 @@ void setup() {
                   g_voiceprint_from_nvs ? "NVS" : "default",
                   static_cast<unsigned>(g_voiceprint.num_clips),
                   g_voiceprint.threshold);
+    Serial.printf("kws threshold=%.4f (min_hits=%d/%d)\n",
+                  g_latch.threshold(), kws::kTriggerMinHits, kws::kTriggerWindowSize);
     Serial.printf("in scale=%.9f zp=%d | out scale=%.9f zp=%d\n",
                   g_kws_in->params.scale, static_cast<int>(g_kws_in->params.zero_point),
                   g_kws_out->params.scale, static_cast<int>(g_kws_out->params.zero_point));
@@ -667,7 +712,7 @@ void setup() {
                   g_emb_in->params.scale, static_cast<int>(g_emb_in->params.zero_point),
                   g_emb_out->params.scale, static_cast<int>(g_emb_out->params.zero_point));
     Serial.printf("psram test buffers: audio=%p mel=%p\n", g_test_audio, g_test_mel);
-    Serial.println("Commands: M=live mic enroll (5 clips -> NVS), R=reset NVS");
+    Serial.println("Commands: M=live mic enroll (5 clips -> NVS), R=reset NVS, K<thr>=set KWS thr");
     Serial.println("KWS+EMBED ready");
 }
 
@@ -689,6 +734,7 @@ void loop() {
         if (pk == 'E') { handle_serial_enroll(); return; }
         if (pk == 'M' || pk == 'm') { handle_serial_mic_enroll(); return; }
         if (pk == 'R' || pk == 'r') { handle_serial_reset(); return; }
+        if (pk == 'K' || pk == 'k') { handle_serial_kws_threshold(); return; }
         Serial.read();  // discard stray whitespace/newlines
     }
 
@@ -705,6 +751,7 @@ void loop() {
                 if (pk == 'E') { handle_serial_enroll(); return; }
                 if (pk == 'M' || pk == 'm') { handle_serial_mic_enroll(); return; }
                 if (pk == 'R' || pk == 'r') { handle_serial_reset(); return; }
+                if (pk == 'K' || pk == 'k') { handle_serial_kws_threshold(); return; }
                 Serial.read();
             }
             s = g_i2s.read();

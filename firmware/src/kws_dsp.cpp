@@ -250,6 +250,20 @@ void TriggerLatch::reset() {
     std::memset(hits_, 0, sizeof(hits_));
 }
 
+void TriggerLatch::set_threshold(float threshold) {
+    if (threshold <= 0.0f) {
+        threshold = 0.01f;
+    } else if (threshold > 1.0f) {
+        threshold = 1.0f;
+    }
+    threshold_ = threshold;
+    reset();
+}
+
+float TriggerLatch::threshold() const {
+    return threshold_;
+}
+
 bool TriggerLatch::update(float prob) {
     bool above = (prob >= threshold_);
 
