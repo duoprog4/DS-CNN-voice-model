@@ -46,3 +46,6 @@ python tools/verify_2stage_device.py --port COM4 --metrics none --kws-thr 0.60
 ```
 
 ## Serial Commands
+
+- **R** Resets embedded voice centroid back to Authors
+- **M** Prompts user to enroll new voiceprint printing `=== LIVE MIC ENROLLMENT (5 clips) ===` and then walking the user through recording three clips for their voiceprint
