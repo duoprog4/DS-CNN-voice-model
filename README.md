@@ -44,3 +44,5 @@ python -m pytest embedding training tools -q
 pio run -d firmware -e kws_embed -t upload --upload-port COM4
 python tools/verify_2stage_device.py --port COM4 --metrics none --kws-thr 0.60
 ```
+
+## Serial Commands
