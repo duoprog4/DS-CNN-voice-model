@@ -9,3 +9,30 @@ firmware/compile_commands.json
 .vscode/
 .venv_export/
 runs/smoke_test/
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Next.js
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+
+# PlatformIO
+.pio/
+
+# Environment variables
+.env
+.env.local
+.env.*.local
+
+# Diagnostic recordings
+data/diagnostics/
+
+# macOS
+.DS_Store
