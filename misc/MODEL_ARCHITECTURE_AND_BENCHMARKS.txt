@@ -1,0 +1,577 @@
+MODEL_ARCHITECTURE_AND_BENCHMARKS.txt
+Embedded Voice Embedding — 2-Stage Wake Word + Speaker Verification
+Target: Seeed Studio XIAO ESP32-S3 Sense (Xtensa LX7 dual-core @ 240 MHz)
+Sources: training/model.py, embedding/model.py, README.md, runs/kws_si/*,
+         runs/kws_v1/*, runs/emb01/*, and published literature benchmarks
+
+================================================================================
+1. EXECUTIVE SUMMARY
+================================================================================
+
+This project runs two independent depthwise-separable CNNs over the same
+120x40 int8 log-mel window (1.2 s of audio, 40 Slaney mel bins):
+
+  Stage 1  DSCNN            binary keyword scorer ("banana bread")   always-on
+  Stage 2  SpeakerEmbedder  64-D L2-normalised speaker embedding     on wake only
+
+Both models are bias-free in convolutions (BatchNorm supplies the offset and is
+folded at TFLite int8 export), use a standard 3x3 Conv2d stem on the single-
+channel input (avoiding rank-1 depthwise convs), and stay well inside the
+< 50 KiB int8 flash budget.
+
++--------------------------------+---------------------+----------------------+
+| Property                       | Stage-1 KWS (DSCNN) | Stage-2 Embedder     |
++--------------------------------+---------------------+----------------------+
+| Run                            | runs/kws_si, kws_v1 | runs/emb01           |
+| Input                          | [1,1,120,40]        | [1,1,120,40]         |
+| Output                         | [1,1] binary logit  | [1,64] unit-norm emb |
+| Stem                           | Conv 1->16, 3x3     | Conv 1->24, 3x3      |
+| DS blocks                      | 16->32->48->64      | 24->48->64->96       |
+| Head                           | AvgPool(3,2) -> 256 | avg||max pool -> 192 |
+|                                | -> Linear 256->64   | -> Linear 192->64    |
+|                                | -> ReLU / 0.2 drop  | -> BN1d(64) [folded] |
+|                                | -> Linear 64->1     | -> L2 norm (C++ f32) |
+| Exact params                   | 23,153              | 24,960               |
+|   conv / linear                | 22,641              | 24,096               |
+|   BN (folded at int8 export)   | 512                 | 864                  |
+| Exact MACs                     | 2,304,848 (2.305 M) | 4,245,888 (4.246 M)  |
+|   Approx. FLOPs                | ~4.61 MFLOPs        | ~8.49 MFLOPs         |
+| FP32 TFLite size               | 97,988 B (95.7 KiB) | 105,272 B (102.8 KiB)|
+| int8 TFLite size               | 37,552 B (36.7 KiB) | 42,904 B (41.9 KiB)  |
+| Tensor arena                   | 98.2 KiB SRAM       | 149.6 KB PSRAM       |
+|                                |                     | (0 B internal SRAM)  |
+| Inference latency (ESP32-S3)   | 64.6 ms             | 108.1 ms             |
+| Effective throughput           | ~35.7 MMAC/s        | ~39.3 MMAC/s         |
+| Invocation rate                | every 100 ms hop    | wake-trigger only    |
+| Headline metric                | AUC 0.99997 (win)   | EER 8.75% owner      |
+|                                | 95.45% owner recall | EER 8.40% open-set   |
+|                                | 95.24% unseen TTS   | ROC-AUC 0.9693       |
+| Deployed threshold             | 0.60                | 0.65 (5-clip VP)     |
++--------------------------------+---------------------+----------------------+
+
+Combined int8 weight footprint: 37,552 + 42,904 = 80,456 B (78.6 KiB).
+Combined firmware footprint ([env:kws_embed]): RAM 53.9% (176.6 KB / 320 KB),
+Flash 15.8% (529.1 KB / 3.3 MB), Stage-2 arena in PSRAM (149.6 KB).
+
+
+================================================================================
+2. SHARED AUDIO FRONT-END & EXECUTION PIPELINE
+================================================================================
+
+Hardware: XIAO ESP32-S3 Sense, 240 MHz dual-core Xtensa LX7, 320 KB SRAM,
+3.3 MB flash, PSRAM for the Stage-2 tensor arena.
+
+  PDM mic, 16 kHz mono
+    -> BiquadHpf        120 Hz 2nd-order Butterworth HPF + 4x gain
+    -> LogMelExtractor  40 Slaney mel bins, 25 ms window / 10 ms hop,
+                        120x40 int8 circular ring buffer
+    -> Stage 1 DSCNN            every 100 ms (always-on)
+         -> 2-of-3 TriggerLatch -> wake event
+    -> Stage 2 SpeakerEmbedder  on wake only (reuses exact 120x40 buffer)
+         -> cosine similarity vs enrolled voiceprint (3-5 clips)
+         -> verified trigger (LED + USB serial)
+
+Latency budget:
+  Feature extraction:  5.60 ms per 10-frame (100 ms) hop
+                       68.70 ms for the full 120-frame window
+  Stage 1 inference:   64.6 ms
+  Stage 1 total/hop:   70.2 ms  (64.6 + 5.6) -> fits inside 100 ms hop (70.2% duty)
+  Stage 2 inference:   108.1 ms (triggered only on wake, not on always-on path)
+  Stage 2 post-proc:   < 2 us (L2-normalisation + 64-D dot product, C++ float32)
+
+Host/device parity (40 clips, tools/verify_2stage_device.py):
+  max |kws_host - kws_dev| = 0.0156   (< 0.02 PASS)
+  max |cos_host - cos_dev| = 0.0136   (< 0.02 PASS)
+
+Both models consume the identical fixed-dB-scale feature tensor; neither applies
+per-clip mean/std normalisation in Python.
+
+
+================================================================================
+3. STAGE-1 KWS (DSCNN) — LAYER-BY-LAYER BREAKDOWN
+================================================================================
+
+Total: 23,153 params, 2,304,848 MACs. "% MAC" = share of 2,304,848.
+
++---------------------+------------------+------------------+---------------------------+--------+----------+---------+
+| Layer               | In Shape         | Out Shape        | Op / Kernel / Stride      | Params | MACs     | % MAC   |
++---------------------+------------------+------------------+---------------------------+--------+----------+---------+
+| stem.conv           | [1,120,40]       | [16,120,40]      | Conv2d 3x3 s1 p1 g1 b=0   | 144    | 691,200  | 29.99%  |
+| stem.bn             | [16,120,40]      | [16,120,40]      | BatchNorm2d(16) folded    | 32     | 0        | 0.00%   |
+| stem.relu           | [16,120,40]      | [16,120,40]      | ReLU                      | 0      | 0        | 0.00%   |
+| stem.pool           | [16,120,40]      | [16,60,20]       | MaxPool2d 2x2 s2          | 0      | 0        | 0.00%   |
+| blocks.0.depthwise  | [16,60,20]       | [16,60,20]       | DWConv 3x3 s1 p1 g=16     | 144    | 172,800  | 7.50%   |
+| blocks.0.bn1        | [16,60,20]       | [16,60,20]       | BatchNorm2d(16) folded    | 32     | 0        | 0.00%   |
+| blocks.0.relu1      | [16,60,20]       | [16,60,20]       | ReLU                      | 0      | 0        | 0.00%   |
+| blocks.0.pointwise  | [16,60,20]       | [32,60,20]       | PWConv 1x1 s1 p0          | 512    | 614,400  | 26.66%  |
+| blocks.0.bn2        | [32,60,20]       | [32,60,20]       | BatchNorm2d(32) folded    | 64     | 0        | 0.00%   |
+| blocks.0.relu2      | [32,60,20]       | [32,60,20]       | ReLU                      | 0      | 0        | 0.00%   |
+| blocks.0.pool       | [32,60,20]       | [32,30,10]       | MaxPool2d 2x2 s2          | 0      | 0        | 0.00%   |
+| blocks.1.depthwise  | [32,30,10]       | [32,30,10]       | DWConv 3x3 s1 p1 g=32     | 288    | 86,400   | 3.75%   |
+| blocks.1.bn1        | [32,30,10]       | [32,30,10]       | BatchNorm2d(32) folded    | 64     | 0        | 0.00%   |
+| blocks.1.relu1      | [32,30,10]       | [32,30,10]       | ReLU                      | 0      | 0        | 0.00%   |
+| blocks.1.pointwise  | [32,30,10]       | [48,30,10]       | PWConv 1x1 s1 p0          | 1,536  | 460,800  | 19.99%  |
+| blocks.1.bn2        | [48,30,10]       | [48,30,10]       | BatchNorm2d(48) folded    | 96     | 0        | 0.00%   |
+| blocks.1.relu2      | [48,30,10]       | [48,30,10]       | ReLU                      | 0      | 0        | 0.00%   |
+| blocks.1.pool       | [48,30,10]       | [48,15,5]        | MaxPool2d 2x2 s2          | 0      | 0        | 0.00%   |
+| blocks.2.depthwise  | [48,15,5]        | [48,15,5]        | DWConv 3x3 s1 p1 g=48     | 432    | 32,400   | 1.41%   |
+| blocks.2.bn1        | [48,15,5]        | [48,15,5]        | BatchNorm2d(48) folded    | 96     | 0        | 0.00%   |
+| blocks.2.relu1      | [48,15,5]        | [48,15,5]        | ReLU                      | 0      | 0        | 0.00%   |
+| blocks.2.pointwise  | [48,15,5]        | [64,15,5]        | PWConv 1x1 s1 p0          | 3,072  | 230,400  | 10.00%  |
+| blocks.2.bn2        | [64,15,5]        | [64,15,5]        | BatchNorm2d(64) folded    | 128    | 0        | 0.00%   |
+| blocks.2.relu2      | [64,15,5]        | [64,15,5]        | ReLU                      | 0      | 0        | 0.00%   |
+| blocks.2.pool       | [64,15,5]        | [64,7,2]         | MaxPool2d 2x2 s2          | 0      | 0        | 0.00%   |
+| pool                | [64,7,2]         | [64,4,1]         | AvgPool2d k(3,2) s(2,2)   | 0      | 0        | 0.00%   |
+|                     |                  |                  |   p(1,0) count_inc_pad=F  |        |          |         |
+| classifier.1        | [256]            | [64]             | Linear 256->64 bias=True  | 16,448 | 16,384   | 0.71%   |
+| classifier.2        | [64]             | [64]             | ReLU                      | 0      | 0        | 0.00%   |
+| classifier.3        | [64]             | [64]             | Dropout p=0.2 (train only)| 0      | 0        | 0.00%   |
+| classifier.4        | [64]             | [1]              | Linear 64->1 bias=True    | 65     | 64       | 0.003%  |
++---------------------+------------------+------------------+---------------------------+--------+----------+---------+
+| TOTAL               | [1,1,120,40]     | [1,1]            |                           | 23,153 | 2,304,848| 100.00% |
++---------------------+------------------+------------------+---------------------------+--------+----------+---------+
+
+Design notes (from training/model.py):
+  - AvgPool2d((3,2), stride=(2,2), padding=(1,0), count_include_pad=False) maps
+    [64,7,2] -> [64,4,1]: it collapses frequency while preserving 4 ordered
+    temporal slots, letting the head distinguish "banana" -> "bread" from
+    near-misses like "banana split", "bread", or "banana".
+  - Flatten yields 64 * 4 = 256 features; HEAD_DIM = 64; DROPOUT = 0.2.
+  - forward() returns raw logits (B,1); predict_proba() applies sigmoid.
+
+Latency & throughput:
+  2,304,848 MACs / 64.6 ms = ~35.7 MMAC/s (~71.4 MFLOP/s effective).
+  Arena 98.2 KiB SRAM. Per-hop cost 70.2 ms of a 100 ms budget (70.2% duty).
+
+Accuracy — Speaker-Independent (runs/kws_si), int8, 717 clips, thr = 0.60:
+  Owner session_03 recall ............ 95.45%  (21/22)
+  Unseen TTS recall .................. 95.24%  (60/63)
+      100% on 6 of 7 voices; 66.7% (6/9) on en-ZA Luke
+  Owner near-miss FA ................. 11.76%  (4/34)
+  tts_near_miss FA ...................  0.00%  (0/63)
+  own_neg FA .........................  0.00%  (0/76)
+  other_neg FA .......................  0.00%  (0/309)
+  noise FA ...........................  0.00%  (0/150)
+  Window ROC-AUC ..................... 0.99997
+
+Accuracy — Legacy Owner-Only (runs/kws_v1), int8, thr = 0.8867:
+  Window AUC 1.0; Window & Stream recall 95.45% (21/22) at 0.0 FA/hr (0.99 hr).
+
+Live device (40 clips, kws_thr = 0.60):
+  10/10 (100%) owner session_03, 10/10 (100%) unseen TTS, 0/20 (0%) negatives.
+
+
+================================================================================
+4. STAGE-2 SPEAKER EMBEDDER (64-D) — LAYER-BY-LAYER BREAKDOWN
+================================================================================
+
+Total: 24,960 params, 4,245,888 MACs. "% MAC" = share of 4,245,888.
+
++---------------------+------------------+------------------+---------------------------+--------+----------+---------+
+| Layer               | In Shape         | Out Shape        | Op / Kernel / Stride      | Params | MACs     | % MAC   |
++---------------------+------------------+------------------+---------------------------+--------+----------+---------+
+| blocks.0.conv       | [1,120,40]       | [24,120,40]      | Conv2d 3x3 s1 p1 g1 b=0   | 216    | 1,036,800| 24.42%  |
+| blocks.0.bn         | [24,120,40]      | [24,120,40]      | BatchNorm2d(24) folded    | 48     | 0        | 0.00%   |
+| blocks.0.relu       | [24,120,40]      | [24,120,40]      | ReLU                      | 0      | 0        | 0.00%   |
+| blocks.0.pool       | [24,120,40]      | [24,60,20]       | MaxPool2d 2x2 s2          | 0      | 0        | 0.00%   |
+| blocks.1.depthwise  | [24,60,20]       | [24,60,20]       | DWConv 3x3 s1 p1 g=24     | 216    | 259,200  | 6.10%   |
+| blocks.1.bn1        | [24,60,20]       | [24,60,20]       | BatchNorm2d(24) folded    | 48     | 0        | 0.00%   |
+| blocks.1.relu1      | [24,60,20]       | [24,60,20]       | ReLU                      | 0      | 0        | 0.00%   |
+| blocks.1.pointwise  | [24,60,20]       | [48,60,20]       | PWConv 1x1 s1 p0          | 1,152  | 1,382,400| 32.56%  |
+| blocks.1.bn2        | [48,60,20]       | [48,60,20]       | BatchNorm2d(48) folded    | 96     | 0        | 0.00%   |
+| blocks.1.relu2      | [48,60,20]       | [48,60,20]       | ReLU                      | 0      | 0        | 0.00%   |
+| blocks.1.pool       | [48,60,20]       | [48,30,10]       | MaxPool2d 2x2 s2          | 0      | 0        | 0.00%   |
+| blocks.2.depthwise  | [48,30,10]       | [48,30,10]       | DWConv 3x3 s1 p1 g=48     | 432    | 129,600  | 3.05%   |
+| blocks.2.bn1        | [48,30,10]       | [48,30,10]       | BatchNorm2d(48) folded    | 96     | 0        | 0.00%   |
+| blocks.2.relu1      | [48,30,10]       | [48,30,10]       | ReLU                      | 0      | 0        | 0.00%   |
+| blocks.2.pointwise  | [48,30,10]       | [64,30,10]       | PWConv 1x1 s1 p0          | 3,072  | 921,600  | 21.71%  |
+| blocks.2.bn2        | [64,30,10]       | [64,30,10]       | BatchNorm2d(64) folded    | 128    | 0        | 0.00%   |
+| blocks.2.relu2      | [64,30,10]       | [64,30,10]       | ReLU                      | 0      | 0        | 0.00%   |
+| blocks.2.pool       | [64,30,10]       | [64,15,5]        | MaxPool2d 2x2 s2          | 0      | 0        | 0.00%   |
+| blocks.3.depthwise  | [64,15,5]        | [64,15,5]        | DWConv 3x3 s1 p1 g=64     | 576    | 43,200   | 1.02%   |
+| blocks.3.bn1        | [64,15,5]        | [64,15,5]        | BatchNorm2d(64) folded    | 128    | 0        | 0.00%   |
+| blocks.3.relu1      | [64,15,5]        | [64,15,5]        | ReLU                      | 0      | 0        | 0.00%   |
+| blocks.3.pointwise  | [64,15,5]        | [96,15,5]        | PWConv 1x1 s1 p0          | 6,144  | 460,800  | 10.85%  |
+| blocks.3.bn2        | [96,15,5]        | [96,15,5]        | BatchNorm2d(96) folded    | 192    | 0        | 0.00%   |
+| blocks.3.relu2      | [96,15,5]        | [96,15,5]        | ReLU                      | 0      | 0        | 0.00%   |
+| blocks.3.pool       | [96,15,5]        | [96,7,2]         | MaxPool2d 2x2 s2          | 0      | 0        | 0.00%   |
+| avg_max_pooling     | [96,7,2]         | [192]            | avg(96) || max(96) concat | 0      | 0        | 0.00%   |
+| fc                  | [192]            | [64]             | Linear 192->64 bias=False | 12,288 | 12,288   | 0.29%   |
+| bn                  | [64]             | [64]             | BatchNorm1d(64) folded    | 128    | 0        | 0.00%   |
+| L2-norm (C++)       | [64]             | [64]             | float32 unit-norm (<2 us) | 0      | 0        | 0.00%   |
+| cosine_similarity   | [64] x 2         | [1]              | float32 dot product       | 0      | 0        | 0.00%   |
++---------------------+------------------+------------------+---------------------------+--------+----------+---------+
+| TOTAL               | [1,1,120,40]     | [1,64]           |                           | 24,960 | 4,245,888| 100.00% |
++---------------------+------------------+------------------+---------------------------+--------+----------+---------+
+
+Design notes (from embedding/model.py):
+  - Backbone uses a standard ConvStemBlock (1 -> 24) followed by 3 depthwise-
+    separable blocks (24 -> 48 -> 64 -> 96) and four 2x2 max-pooling stages
+    reducing spatial dimensions from 120x40 down to 7x2.
+  - Functional avg_max_pooling concatenates global mean and global max over the
+    7x2 feature map (96 + 96 = 192), avoiding int8 TFLM SQRT/variance quirks
+    from StatisticsPooling.
+  - Linear(192->64) + BatchNorm1d(64) (folded at int8 export) produces the raw
+    64-D embedding; final L2-normalisation and 64-D cosine dot product run in
+    C++ float32 (< 2 us on ESP32-S3 @ 240 MHz) after int8 dequantization.
+  - Trained with ArcFaceHead(64, num_speakers, s=30.0, m=0.25) which is dropped
+    at inference.
+
+Latency & throughput (ESP32-S3 @ 240 MHz, int8 TFLM):
+  Inference latency:         108.1 ms per 1.2 s log-mel window (on wake only)
+  Effective throughput:      ~39.3 MMAC/s (~78.6 MFLOP/s effective)
+  PSRAM tensor arena:        149.6 KB (0 B internal SRAM)
+  int8 model size:           41.9 KiB (42,904 bytes)
+
+Offline accuracy (owner excluded from training, runs/emb01/metrics.json):
+  Zero-shot Owner verification (424 enroll / 423 held-out / 3,212 impostor):
+    EER:                     8.75% @ threshold 0.561
+    Owner accept rate:       91.25% (mean cosine 0.728)
+    Impostor reject rate:    91.25% (mean cosine 0.273)
+
+  Open-set unseen speakers (31 speakers, 3,119 genuine / 96,360 impostor):
+    EER:                     8.40% @ threshold 0.509
+    ROC-AUC:                 0.9693
+    TAR @ 1% FAR:            74.54%
+
+  Pairwise test (32 speakers, 2,000 pairs):
+    EER:                     12.5%   (ROC-AUC 0.9500)
+
+  Single-session cross-session enrollment (K=5):
+    Mean EER:                14.95%  (worst-session EER: 26.76%)
+    Mitigation:              Deployed owner voiceprint averages 5 clips across
+                             5 sessions (session_04..08) at threshold 0.65.
+
+Live ESP32-S3 40-clip 2-stage result (kws_thr = 0.60, vp_thr = 0.65):
+  Stage-1 KWS triggered on 20/20 positives (10 owner + 10 unseen TTS) and
+  rejected 20/20 negatives (0% FA).
+  Stage-2 SpeakerEmbedder on the 20 triggered clips:
+    Owner clips:       10/10 (100%) accepted  (cosine range 0.697 - 0.859)
+    Unseen TTS clips:  10/10 (100%) rejected  (cosine range 0.359 - 0.646)
+
+
+================================================================================
+5. COMPETING KWS MODELS COMPARISON
+================================================================================
+
+Model               | Params    | MACs      | int8 Size   | ESP32-S3 Latency | Accuracy / Recall
+--------------------+-----------+-----------+-------------+------------------+----------------------
+Our Stage-1 DSCNN   | 23,153    | 2.305M    | 36.7 KiB    | 64.6 ms          | 95.45% owner /
+(runs/kws_si)       |           |           |             | (measured)       | 95.24% unseen TTS @ 0%
+                    |           |           |             |                  | non-near-miss FA
+                    |           |           |             |                  | (AUC 0.99997)
+DS-CNN-S            | ~22K-24K  | ~2.6M     | <60 KiB     | ~60-70 ms (est.) | ~94.4%-95.4% GSC
+("Hello Edge" /     |           |           |             |                  |
+MLPerf Tiny ref)    |           |           |             |                  |
+DS-CNN-M            | ~133K     | ~9.4M     | ~130 KiB    | ~250 ms (est.)   | ~95.4% GSC
+DS-CNN-L            | ~420K     | ~26M      | ~400 KiB    | ~700 ms (est.)   | ~95.9% GSC
+BC-ResNet-1         | ~9.2K-10K | ~3.6M     | ~10 KiB     | ~90 ms (est.)    | ~96.6%-97.0% GSC
+(Qualcomm tau=1.0)  |           |           |             |                  | (tau=0.625: ~4.6K,
+                    |           |           |             |                  | ~1.9M MACs, ~95.2%)
+TC-ResNet8          | ~61K      | ~3.0M     | ~60 KiB     | ~80 ms (est.)    | ~90%-95% GSC
+(narrow ~20K)       |           |           |             |                  |
+MicroNet-KWS        | <20-100K  | NAS-min.  | <20-100 KiB | ~50-120 ms (est.)| >=90% GSC (MLPerf)
+(NAS / MLPerf Tiny) |           |           |             |                  |
+microWakeWord       | ~20K-100K+| low/slice | ~20-100 KiB | ~30-80 ms (est.) | Binary wake-word
+(ESPHome/MixedNet)  |           |           |             |                  | tuned, streaming
+
+Trade-offs vs Our Stage-1 DSCNN:
+  - DS-CNN-S ("Hello Edge" / MLPerf Tiny): Nearly identical scale; our model
+    uses slightly fewer MACs (2.305M vs ~2.6M) while keeping temporal slot
+    ordering via AvgPool2d((3,2)) for multi-word wake phrases ("banana bread").
+    DS-CNN-M/L add 4-11x MACs for marginal accuracy gain, exceeding the 100 ms
+    ESP32-S3 hop budget.
+  - BC-ResNet-1: Highest parameter efficiency (~9.2K params, ~96.6-97.0% GSC),
+    but its broadcasted residual skip topology spikes peak SRAM activations in
+    TFLM. Our straight-line DS-CNN stack maps cleanly to a 98.2 KiB static SRAM
+    arena.
+  - TC-ResNet8 & microWakeWord: Use 1D temporal / streaming convolutions to
+    amortize compute per frame slice rather than re-running a full 1.2 s window
+    every 100 ms. Adopting streaming inference is the main architectural path
+    to cutting our 70.2% always-on CPU duty cycle.
+
+
+================================================================================
+6. COMPETING SPEAKER VERIFICATION MODELS COMPARISON
+================================================================================
+
+Model                    | Params     | MACs/FLOPs   | Footprint   | Hardware Class    | EER
+-------------------------+------------+--------------+-------------+-------------------+------------------
+Our Stage-2 Embedder     | 24,960     | 4.246M MACs  | 41.9 KiB    | ESP32-S3 (108 ms, | 8.75% owner /
+(runs/emb01, 64-D)       |            | (~8.49M FLOP)| int8        | 149.6 KB PSRAM)   | 8.40% open-set
+                         |            |              |             |                   | (AUC 0.9693)
+ECAPA-TDNN (C=1024)      | ~22.2M     | ~3-5G (3s)   | ~88 MB FP32 | Linux / AP / GPU  | ~0.80%-0.90%
+                         |            |              | (~22 MB i8) |                   | VoxCeleb1-O
+ECAPA-TDNN (C=512)       | ~6.2M      | ~1.5-3G      | ~25 MB FP32 | Linux / AP        | ~1.0%-1.5%
+                         |            |              | (~6 MB i8)  |                   | VoxCeleb1-O
+ECAPA-TDNNLite /         | ~0.5M-1.5M | ~11-50M FLOP | <1 MB int8  | High-end MCU      | ~2.3%-3.5%
+Compact TDNN             |            |              |             | (tight RAM)       |
+FastResNet34             | ~3.5M      | ~1.2G        | ~14 MB FP32 | Edge CPU / Linux  | ~1.20%-1.25%
+(ResNetSE34L)            |            |              |             |                   | VoxCeleb1-O
+Micro ResNet8 / ResNet14 | ~0.2M-0.8M | ~50-200M MAC | 0.2-0.8 MB  | High-end MCU (i8) | ~2.5%-5.0%
+MobileNetV2 /            | ~0.8M-2.5M | ~80-300M MAC | 0.8-2.5 MB  | High-end MCU /    | ~2.0%-4.5%
+AM-MobileNet1D           |            |              |             | TFLM / CMSIS-NN   |
+Picovoice Eagle          | Proprietary| Undisclosed  | Proprietary | Commercial Edge   | Proprietary
+(commercial SDK)         |            |              |             | SDK (streaming)   |
+
+Trade-offs vs Our Stage-2 SpeakerEmbedder:
+  - 20x-800x parameter reduction: At 24,960 params and 41.9 KiB int8, our model
+    is ~20x smaller than ECAPA-TDNNLite (~0.5M) and ~890x smaller than full
+    ECAPA-TDNN (~22.2M). Even Micro ResNet8/14 (~0.2M-0.8M params, 50-200M MACs)
+    is 8-32x larger in parameters and 12-47x heavier in MACs.
+  - EER vs MCU footprint trade-off: Our 8.40%-8.75% zero-shot EER is higher than
+    0.5M-22M-param models (0.8%-3.5% EER on VoxCeleb1-O), but runs in 108.1 ms
+    on a $10 ESP32-S3 with zero internal SRAM arena overhead (PSRAM-backed) and
+    zero cloud connectivity.
+  - Multi-session enrollment mitigation: Averaging 5 enrollment clips across
+    5 sessions (threshold 0.65) bridges the single-session cross-session EER
+    (14.95% mean / 26.76% worst) to 10/10 owner accept and 10/10 unseen TTS
+    reject in live hardware verification.
+
+
+================================================================================
+7. COMPUTE BOTTLENECK ANALYSIS & FUTURE OPTIMIZATION OPPORTUNITIES
+================================================================================
+
+Stage-1 KWS MAC Distribution (top 3 layers = 76.64% of 2,304,848 MACs):
+  1. stem.conv           691,200 MACs  (29.99%)   [144 params]
+  2. blocks.0.pointwise  614,400 MACs  (26.66%)   [512 params]
+  3. blocks.1.pointwise  460,800 MACs  (19.99%) [1,536 params]
+  ---
+  Parameter bottleneck: classifier.1 (Linear 256->64) holds 71.0% of all params
+  (16,448 / 23,153) but only 0.71% of MACs (16,384).
+
+Stage-2 SpeakerEmbedder MAC Distribution (top 3 layers = 78.69% of 4,245,888 MACs):
+  1. blocks.1.pointwise  1,382,400 MACs  (32.56%) [1,152 params]
+  2. blocks.0.conv       1,036,800 MACs  (24.42%)   [216 params]
+  3. blocks.2.pointwise    921,600 MACs  (21.71%) [3,072 params]
+  ---
+  Parameter bottleneck: fc (Linear 192->64) holds 49.2% of all params
+  (12,288 / 24,960) but only 0.29% of MACs (12,288).
+
+Key Insight:
+  In both models, >76% of compute is spent in the first three spatial convs
+  operating on high-resolution feature maps (120x40, 60x20, 30x10), while the
+  final dense layers hold 49-71% of the weights and <1% of the MACs.
+
+Concrete Optimization Opportunities:
+  1. Strided Stem Convolution: Changing the 3x3 stem from stride 1 to stride 2
+     (removing the first MaxPool2d) cuts stem MACs by 4x (saving ~518K MACs in
+     Stage-1 and ~778K MACs in Stage-2) while keeping the downstream 60x20
+     feature map dimensions identical.
+  2. Streaming Frame-Wise KWS: Replacing the full-window 120-frame re-evaluation
+     every 100 ms with a streaming 1D/MixedNet architecture (like microWakeWord
+     or TC-ResNet) can drop Stage-1 always-on duty cycle from ~70% to <15%.
+  3. Larger Multi-Speaker Training + QAT for Stage-2: Training the same 25K-param
+     embedder on VoxCeleb2 (~6,000 speakers vs LibriSpeech train-clean-100's
+     ~251 speakers) plus int8 Quantization-Aware Training (QAT) can cut EER
+     toward <5% without increasing the 41.9 KiB Flash footprint or 108 ms latency.
+  4. MAC-Aware Early Channel Pruning: Trimming early channel widths (e.g.,
+     blocks.1.pointwise 48->36 in Stage-2 or stem 16->12 in Stage-1) yields
+     ~20-30% latency reduction with minimal parameter impact.
+
+
+================================================================================
+8. LIVE ON-DEVICE IRL VALIDATION (2026-12-15, XIAO ESP32-S3 ON COM4)
+================================================================================
+
+To validate real-world performance beyond the offline datasets and 40-clip USB
+parity tests, a guided live microphone test suite was captured directly from
+the XIAO ESP32-S3 (`[env:kws_embed]` on COM4) using on-chip `micros()` timing
+and live `KWS,...` / `VERIFY,...` serial logs (stored in `runs/irl_20261215/`).
+
+Total live capture: 708.8 s (~11.8 min), 6,692 KWS hops, 33 Stage-2 runs.
+
++-----------------------------+--------+-------+----------+----------+------------------+----------+
+| Live Test Round             | Dur.   | Hops  | Stage-1  | Stage-2  | Cosine Range     | Peak KWS |
+|                             |        |       | Triggers | Verified | (Mean)           | Prob     |
++-----------------------------+--------+-------+----------+----------+------------------+----------+
+| 1a. Owner "banana bread"    |  76.5s |   707 |       19 |  9 / 19  | 0.5623 - 0.8002  | 0.9609   |
+|     (baked 5-session VP)    |        |       |          | (47.4%)  | (mean 0.6583)    |          |
+| 1b. Owner "banana bread"    |  51.5s |   476 |       13 | 13 / 13  | 0.9107 - 0.9574  | 0.9258   |
+|     (after live 'M' NVS VP) |        |       |          | (100.0%) | (mean 0.9383)    |          |
+| 2.  Near-misses (10 phrases)| 276.0s | 2,618 |        0 |  0       | -                | 0.4766   |
+| 3.  Free speech & room noise| 141.2s | 1,333 |        1 |  0       | 0.4383           | 0.6094   |
+|                             |        |       |          | (caught) | (rejected <0.65) |          |
+| 4.  YouTube impostor video  | 163.6s | 1,558 |        0 |  0       | -                | 0.5234   |
++-----------------------------+--------+-------+----------+----------+------------------+----------+
+
+Live On-Chip Latency (measured via Arduino micros() across 6,692 hops / 33 runs):
+  LogMel (10-frame hop):    7.29 - 7.36 ms mean   (vs 5.60 ms in v1 KWS-only)
+  Stage-1 KWS (DSCNN):     65.38 - 65.41 ms mean  (max 66.14 ms; vs 64.6 ms ref)
+  Stage-2 Embedder:       109.24 - 109.25 ms mean (max 109.28 ms; vs 108.1 ms ref)
+  Always-on hop total:    ~72.7 ms per 100 ms hop (72.7% duty cycle, real-time)
+
+Key IRL Findings:
+  1. Deterministic real-time latency: Live on-chip inference times matched the
+     earlier Dec 7-8 benchmarks within ~1 ms with <0.1 ms jitter across 6,692
+     hops and 33 Stage-2 runs.
+  2. Zero end-to-end false accepts (~9.7 min of negatives): Near-misses (0/2,618
+     hops) and YouTube impostor playback (0/1,558 hops) never triggered Stage 1.
+     The single borderline free-speech Stage-1 trigger (prob 0.6094) was caught
+     and rejected by Stage 2 (cos 0.4383 < 0.65).
+  3. Live 'M' enrollment eliminated session/room drift: With the older baked
+     voiceprint, 10/19 owner triggers scored 0.562-0.628 (just below 0.65).
+     After enrolling 5 live clips via 'M' (rms = 0.0207-0.0277, emb = 109 ms,
+     saved to NVS), owner acceptance jumped from 47.4% (9/19) to 100.0% (13/13)
+     with a +0.280 mean cosine lift (0.6583 -> 0.9383).
+  4. Practical UX note discovered during 'M' enrollment: Normal desk-distance
+     speech registered rms = 0.0019-0.0035, which tripped the firmware's
+     hardcoded `rms < 0.005` quietness gate (`firmware/src/kws_embed_main.cpp`).
+     Speaking ~6-12 in from the mic (rms ~0.021-0.028) enrolled cleanly on the
+     first pass; lowering that gate to ~0.001 is an easy future UX improvement.
+
+
+================================================================================
+9. FULL 717-CLIP ON-DEVICE SWEEP (2026-12-15, XIAO ESP32-S3 ON COM4)
+================================================================================
+
+All 717 clips from `data/kws_si/manifest.csv` (`split == "test"`) were streamed
+over USB serial (`'W'` hook) and scored on real ESP32-S3 silicon against the
+live `'M'` NVS voiceprint (`runs/irl_20261215/device_717_sweep.json`, 584.5 s,
+0.815 s/clip, 0 transfer errors).
+
+Stage-1 KWS On-Chip Confusion Matrix & Metrics (ROC-AUC = 0.9984):
+  @ thr = 0.60:  TP=80  FN=5  FP=4  TN=628  |  Prec=95.24%  Rec=94.12%  F1=94.67%
+  @ thr = 0.65:  TP=79  FN=6  FP=3  TN=629  |  Prec=96.34%  Rec=92.94%  F1=94.61%
+
+Per-Bucket On-Chip Breakdown (@ kws_thr = 0.60, live NVS voiceprint):
++-------------------+-----+----------+---------+----------+-----------+-----------+
+| Bucket            |  n  | KWS Hits | KWS %   | KWS Max  | Cos Mean  | Cos Max   |
++-------------------+-----+----------+---------+----------+-----------+-----------+
+| owner_pos (s03)   |  22 |       21 |  95.45% |   0.9609 |    0.7464 |    0.9055 |
+| tts_pos (7 voices)|  63 |       59 |  93.65% |   0.9883 |    0.3687 |    0.6262 |
+| owner_near_miss   |  34 |        4 |  11.76% |   0.9414 |    0.6280 |    0.7599 |
+| tts_near_miss     |  63 |        0 |   0.00% |   0.3477 |    0.3561 |    0.6175 |
+| own_neg           |  76 |        0 |   0.00% |   0.4102 |    0.5473 |    0.8298 |
+| other_neg         | 309 |        0 |   0.00% |   0.2539 |    0.1530 |    0.5588 |
+| noise             | 150 |        0 |   0.00% |   0.1719 |    0.2233 |    0.5083 |
++-------------------+-----+----------+---------+----------+-----------+-----------+
+
+Per-Voice Unseen TTS Breakdown (@ kws_thr = 0.60):
+  en-CA Liam     9/9 (100.0%) | cos mean 0.4801 (max 0.5468)
+  en-GB Sonia    9/9 (100.0%) | cos mean 0.2330 (max 0.2726)
+  en-GB Thomas   9/9 (100.0%) | cos mean 0.5802 (max 0.6262)  [closest impostor]
+  en-NZ Molly    9/9 (100.0%) | cos mean 0.3958 (max 0.4381)
+  en-US Brian    9/9 (100.0%) | cos mean 0.3598 (max 0.3978)
+  en-US Michelle 9/9 (100.0%) | cos mean 0.0045 (max 0.0626)
+  en-ZA Luke     5/9 ( 55.6%) | cos mean 0.5278 (max 0.5999)
+
+Stage-2 On-Chip Separation (owner_pos session_03 vs 63 unseen TTS, live NVS VP):
+  ROC-AUC: 0.9560  |  EER: 13.96% @ thr 0.5660
+  Owner cos: min 0.4198, mean 0.7464, max 0.9055
+  TTS   cos: min -0.0949, mean 0.3687, max 0.6262
+
+End-to-End 2-Stage Threshold Sweep (@ kws_thr = 0.60):
++----------+-------------------+------------------+--------------------+
+| vp_thr   | Owner Verified    | TTS Impostor FA  | Other Negatives FA |
++----------+-------------------+------------------+--------------------+
+| 0.55     | 19 / 22 (86.36%)  |  8 / 63 (12.70%) |  4 / 632 (0.63%)   |
+| 0.60     | 18 / 22 (81.82%)  |  3 / 63 ( 4.76%) |  3 / 632 (0.47%)   |
+| 0.65 (*) | 18 / 22 (81.82%)  |  0 / 63 ( 0.00%) |  3 / 632 (0.47%)   |
+| 0.70     | 15 / 22 (68.18%)  |  0 / 63 ( 0.00%) |  1 / 632 (0.16%)   |
+| 0.75     | 14 / 22 (63.64%)  |  0 / 63 ( 0.00%) |  0 / 632 (0.00%)   |
+| 0.80     |  8 / 22 (36.36%)  |  0 / 63 ( 0.00%) |  0 / 632 (0.00%)   |
++----------+-------------------+------------------+--------------------+
+(*) Deployed threshold 0.65 hits the exact sweet spot: 0/63 (0.0%) unseen TTS
+    impostors accepted with zero loss in cross-session owner recall vs 0.60.
+
+On-Chip Latency Distribution Across All 717 Clips (ms):
+  feat_120frames:  min 88.82 | mean 89.00 | p50 89.01 | p95 89.07 | max 89.08
+  stage1_kws:      min 66.06 | mean 66.12 | p50 66.12 | p95 66.13 | max 66.15
+  stage2_emb:      min 109.02| mean 109.05| p50 109.06| p95 109.06| max 109.07
+
+
+================================================================================
+10. REAL-SILICON COMPETING KWS BENCHMARK (2026-12-17, XIAO ESP32-S3 ON COM4)
+================================================================================
+
+To measure true hardware latency and SRAM arena footprint (rather than scaling
+linearly from MAC counts), four standard published KWS architectures were
+exported to int8 TFLite and benchmarked directly on the XIAO ESP32-S3 (240 MHz,
+ESP_TF 2.1.2 + ESP-NN S3 SIMD, -O2, internal SRAM arena, 5 warmup + 30 timed
+micros() passes each) alongside Your Stage-1 DSCNN (`runs/irl_20261215/
+competitor_chip_bench.json`).
+
++--------------------------+-------------+--------+--------+---------+-----------+----------+----------+
+| Model (int8 TFLM)        | Input Shape | Params | MACs   | Flash   | SRAM Used | Mean ms  | MMAC/s   |
++--------------------------+-------------+--------+--------+---------+-----------+----------+----------+
+| TC-ResNet8 (Choi et al.) | [1,98,1,40] | 64,852 | 1.52M  | 79.3 KB |  29.0 KB  |  13.65ms | 111.6    |
+| DS-CNN-S (Hello Edge)    | [1,49,10,1] | 22,604 | 2.66M  | 41.6 KB |  57.0 KB  |  26.02ms | 102.1    |
+| Your Stage-1 DSCNN       | [1,120,40]  | 23,153 | 2.31M  | 37.6 KB | 100.6 KB  |  63.46ms |  36.3    |
+| BC-ResNet-1 (tau=0.625)  | [1,40,98,1] |  3,782 | 1.49M  | 41.9 KB |  76.2 KB  | 246.98ms |   6.1    |
+| BC-ResNet-1 (tau=1.0)    | [1,40,98,1] |  7,492 | 2.86M  | 51.4 KB |  72.1 KB  | 378.57ms |   7.5    |
++--------------------------+-------------+--------+--------+---------+-----------+----------+----------+
+
+Key Real-Silicon Findings (Why MACs Alone Mislead by >18x):
+  1. BC-ResNet-1 misses ESP-NN SIMD (6.1-7.5 MMAC/s, 247-379 ms):
+     Despite having the fewest parameters (3.8K-7.5K) and fewest MACs (1.49M
+     at tau=0.625), BC-ResNet-1 uses dilated 1x3 temporal depthwise convs,
+     3x1 frequency depthwise convs, and non-multiple-of-8 channel widths
+     (5, 10, 13). ESP-NN's ESP32-S3 assembly accelerates standard 3x3 non-
+     dilated depthwise convs and multiple-of-8 1x1 convs, forcing BC-ResNet-1
+     onto slow ANSI-C reference kernels — blowing past the 100 ms hop budget
+     by 2.5x-3.8x.
+  2. TC-ResNet8 (13.65 ms) & DS-CNN-S (26.02 ms) saturate ESP-NN SIMD (>100 MMAC/s):
+     Both keep all inner channels as multiples of 8 (16/24/32/48 and 64) with
+     standard non-dilated kernels and compact spatial maps, achieving 102-112
+     MMAC/s — nearly 3x higher hardware efficiency than Your Stage-1 DSCNN.
+  3. Actionable upgrade path for Your Stage-1 DSCNN (63.46 ms, 36.3 MMAC/s):
+     Your model's stride-1 stem (1->16 on 4,800 pixels) and 120x40 spatial
+     resolution drive both its 100.6 KB SRAM peak and lower 36.3 MMAC/s SIMD
+     efficiency. Adopting a stride-(2,2) stem (like DS-CNN-S) or 1D temporal
+     blocks (like TC-ResNet8) would cut Stage-1 latency from ~63 ms to ~15-25 ms
+     and SRAM arena from 100.6 KB to ~30-55 KB.
+
+
+================================================================================
+11. REAL-SILICON STRIDE-2 STEM ABLATION (2026-12-17, XIAO ESP32-S3 ON COM4)
+================================================================================
+
+To validate the stem optimization identified in Section 10, strided-stem
+variants of both Stage-1 DSCNN and Stage-2 SpeakerEmbedder (identical `[1,120,40]`
+input and identical downstream blocks/heads) were exported to int8 TFLite and
+benchmarked on-chip via micros() (30 timed runs each, `runs/irl_20261215/
+stem_ablation_bench.json`).
+
++----------------------------+-------+--------+---------+-----------+----------+---------+---------+
+| Variant                    | MACs  | Arena  | Flash   | Arena Used| Mean ms  | MMAC/s  | Speedup |
++----------------------------+-------+--------+---------+-----------+----------+---------+---------+
+| Stage-1 Baseline (s=1x1)   | 2.31M | SRAM   | 37.6 KB | 100.6 KB  |  63.47ms |  36.3   |  1.00x  |
+| Stage-1 New Stem (s=2x2)   | 1.79M | SRAM   | 35.9 KB |  81.2 KB  |  27.44ms |  65.1   |  2.31x  |
++----------------------------+-------+--------+---------+-----------+----------+---------+---------+
+| Stage-2 Baseline (s=1x1)   | 4.25M | PSRAM  | 42.9 KB | 149.6 KB  | 108.05ms |  39.3   |  1.00x  |
+| Stage-2 Baseline (s=1x1)   | 4.25M | SRAM   | 42.9 KB | 149.6 KB  |  95.59ms |  44.4   |  1.13x  |
+| Stage-2 New Stem (s=2x1)   | 3.73M | SRAM   | 40.7 KB | 121.2 KB  |  60.28ms |  61.8   |  1.79x  |
+| Stage-2 New Stem (s=2x2)   | 3.47M | SRAM   | 40.5 KB | 121.1 KB  |  41.82ms |  82.9   |  2.58x  |
++----------------------------+-------+--------+---------+-----------+----------+---------+---------+
+
+Key Findings:
+  1. Disproportionate 2.31x-2.58x speedup from an 18-23% MAC reduction:
+     Because the baseline stride-(1,1) stem runs with C_in=1 over 4,800 pixels
+     (poor ESP-NN SIMD channel utilization) followed by MaxPool2d over 76.8-
+     115.2 KB, it consumed ~56% of total inference time (36.0 ms in Stage 1;
+     53.8 ms in Stage 2 SRAM). Replacing it with stride-(2,2) cuts Stage-1
+     latency from 63.47 ms to 27.44 ms (dropping always-on CPU duty cycle from
+     ~73% to ~35%) and Stage-2 SRAM latency from 95.59 ms to 41.82 ms.
+  2. Exact PSRAM latency tax isolated:
+     Running the identical Stage-2 baseline in PSRAM vs SRAM adds +12.47 ms
+     (+13.0%: 108.05 ms vs 95.59 ms).
+  3. Arena reduction:
+     Strided stems reduce Stage-1 arena by 19.3 KB (100.6 -> 81.2 KB) and
+     Stage-2 arena by 28.5 KB (149.6 -> 121.1 KB). Note: retraining is required
+     to verify accuracy retention (especially frequency-sensitive Stage-2 EER).
+
+Trained Stage-1 Accuracy Validation (`runs/kws_si_s2`, identical seed=42 & hyperparams):
+  FP32 Keras vs PyTorch max diff: 1.37e-6 (asymmetric pad=(0,1,0,1) bit-exact match)
+  int8 vs PyTorch mean abs diff:  0.00274 (int8 file size: 37,576 B)
+  717-clip int8 test (@ thr=0.60):
+    Overall:         TP=80  FN=5  FP=4  TN=628  |  Prec=95.24%  Rec=94.12%  F1=94.67%
+    ROC-AUC:         0.99831 (vs 0.99844 baseline on-chip)
+    owner_pos:       20/22 (90.91%)  [vs 21/22 baseline]
+    tts_pos:         60/63 (95.24%)  [vs 59/63 on-chip / 60/63 host baseline]
+    owner_near_miss:  4/34 (11.76%)  [identical]
+    All other negs:   0/598 (0.00%)  [tts_near_miss, own_neg, other_neg, noise: all 0%]
+  Verdict: Stride-(2,2) stem achieves an exact overall F1 tie (94.67%) and 0% FA
+  on all 598 non-near-miss clips while running 2.31x faster (27.44 vs 63.47 ms)
+  and cutting SRAM arena by 19.3 KB (81.2 vs 100.6 KB).

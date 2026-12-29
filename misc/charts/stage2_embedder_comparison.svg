@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="690" viewBox="0 0 1120 690" style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; background: #ffffff;">
+  <defs>
+    <filter id="shadow2" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="2" stdDeviation="3" flood-color="#0f172a" flood-opacity="0.12"/>
+    </filter>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+    </marker>
+  </defs>
+  <rect width="1120" height="690" fill="#ffffff"/>
+  <text x="88" y="38" font-size="22" font-weight="700" fill="#0f172a">Stage-2 Speaker Verification: Parameters vs. Equal Error Rate (EER)</text>
+  <text x="88" y="62" font-size="13.5" fill="#475569">Lower-left is better (smaller &amp; more accurate)  |  Your 25K ESP32-S3 Embedder vs. Edge &amp; Server SV Models  |  Bubble size = MACs</text>
+  <rect x="88" y="96" width="278.5" height="480" fill="#ecfdf5" opacity="0.88"/>
+  <rect x="366.5" y="96" width="389.3" height="480" fill="#fffbeb" opacity="0.85"/>
+  <rect x="755.8" y="96" width="319.2" height="480" fill="#fef2f2" opacity="0.60"/>
+  <line x1="366.5" y1="96" x2="366.5" y2="576" stroke="#059669" stroke-width="1.8" stroke-dasharray="6,5"/>
+  <line x1="755.8" y1="96" x2="755.8" y2="576" stroke="#d97706" stroke-width="1.8" stroke-dasharray="6,5"/>
+  <text x="227.2" y="118" text-anchor="middle" font-size="12" font-weight="700" fill="#047857">MCU-Feasible (&lt;100K)</text>
+  <text x="227.2" y="133" text-anchor="middle" font-size="10.5" fill="#065f46">ESP32-S3 / Cortex-M (&lt;100 KB int8)</text>
+  <text x="561.2" y="118" text-anchor="middle" font-size="12" font-weight="700" fill="#b45309">High-End MCU / Tight RAM (100K–2.5M)</text>
+  <text x="561.2" y="133" text-anchor="middle" font-size="10.5" fill="#92400e">0.5–3 s MCU est. or Edge CPU</text>
+  <text x="915.4" y="118" text-anchor="middle" font-size="12" font-weight="700" fill="#b91c1c">Linux / AP / GPU Only (&gt;2.5M)</text>
+  <text x="915.4" y="133" text-anchor="middle" font-size="10.5" fill="#991b1b">Infeasible on microcontrollers</text>
+  <line x1="88" y1="576.0" x2="1075" y2="576.0" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="3,4"/>
+  <text x="76" y="580.0" text-anchor="end" font-size="12" fill="#475569">0%</text>
+  <line x1="88" y1="484.6" x2="1075" y2="484.6" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="3,4"/>
+  <text x="76" y="488.6" text-anchor="end" font-size="12" fill="#475569">2%</text>
+  <line x1="88" y1="393.1" x2="1075" y2="393.1" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="3,4"/>
+  <text x="76" y="397.1" text-anchor="end" font-size="12" fill="#475569">4%</text>
+  <line x1="88" y1="301.7" x2="1075" y2="301.7" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="3,4"/>
+  <text x="76" y="305.7" text-anchor="end" font-size="12" fill="#475569">6%</text>
+  <line x1="88" y1="210.3" x2="1075" y2="210.3" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="3,4"/>
+  <text x="76" y="214.3" text-anchor="end" font-size="12" fill="#475569">8%</text>
+  <line x1="88" y1="118.9" x2="1075" y2="118.9" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="3,4"/>
+  <text x="76" y="122.9" text-anchor="end" font-size="12" fill="#475569">10%</text>
+  <line x1="88.0" y1="96" x2="88.0" y2="576" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="3,4"/>
+  <text x="88.0" y="598" text-anchor="middle" font-size="12" fill="#475569">10K</text>
+  <line x1="198.8" y1="96" x2="198.8" y2="576" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="3,4"/>
+  <text x="198.8" y="598" text-anchor="middle" font-size="12" fill="#475569">25K</text>
+  <line x1="366.5" y1="96" x2="366.5" y2="576" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="3,4"/>
+  <text x="366.5" y="598" text-anchor="middle" font-size="12" fill="#475569">100K</text>
+  <line x1="561.2" y1="96" x2="561.2" y2="576" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="3,4"/>
+  <text x="561.2" y="598" text-anchor="middle" font-size="12" fill="#475569">500K</text>
+  <line x1="645.0" y1="96" x2="645.0" y2="576" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="3,4"/>
+  <text x="645.0" y="598" text-anchor="middle" font-size="12" fill="#475569">1M</text>
+  <line x1="839.6" y1="96" x2="839.6" y2="576" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="3,4"/>
+  <text x="839.6" y="598" text-anchor="middle" font-size="12" fill="#475569">5M</text>
+  <line x1="1007.3" y1="96" x2="1007.3" y2="576" stroke="#cbd5e1" stroke-width="1" stroke-dasharray="3,4"/>
+  <text x="1007.3" y="598" text-anchor="middle" font-size="12" fill="#475569">20M</text>
+  <rect x="88" y="96" width="987" height="480" fill="none" stroke="#64748b" stroke-width="1.5"/>
+  <text x="581.5" y="628" text-anchor="middle" font-size="13.5" font-weight="600" fill="#1e293b">Model Parameters (Log Scale)</text>
+  <text x="26" y="336.0" text-anchor="middle" font-size="13.5" font-weight="600" fill="#1e293b" transform="rotate(-90 26 336.0)">Equal Error Rate — EER (%) [Lower is Better]</text>
+  <path d="M 202.6 206.0 Q 212.6 304.0 247.7 400.0" fill="none" stroke="#059669" stroke-width="2" stroke-dasharray="5,4" marker-end="url(#arrow)"/>
+  <text x="228.6" y="302.0" font-size="11" font-weight="700" fill="#047857" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">Same ~25–40K MCU size:</text>
+  <text x="228.6" y="317.0" font-size="10.5" fill="#065f46" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">VoxCeleb2 (~6K spk) + QAT closes EER gap</text>
+  <circle cx="255.7" cy="416.0" r="10.4" fill="#0ea5e9" fill-opacity="0.80" stroke="#0369a1" stroke-width="2" filter="url(#shadow2)"/>
+  <line x1="255.7" y1="426.4" x2="255.7" y2="460.1" stroke="#0369a1" stroke-width="1.2" opacity="0.65"/>
+  <text x="255.7" y="473.1" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0f172a" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">Ultra-Compact MCU SV</text>
+  <text x="255.7" y="488.1" text-anchor="middle" font-size="10.8" fill="#475569" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">EdgeSV / GE2E-64 (~40K, VoxCeleb2)</text>
+  <circle cx="534.2" cy="406.9" r="17.1" fill="#f59e0b" fill-opacity="0.80" stroke="#b45309" stroke-width="2" filter="url(#shadow2)"/>
+  <line x1="534.2" y1="389.7" x2="521.4" y2="346.9" stroke="#b45309" stroke-width="1.2" opacity="0.65"/>
+  <text x="521.4" y="326.9" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0f172a" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">Micro ResNet8 / 14</text>
+  <text x="521.4" y="341.9" text-anchor="middle" font-size="10.8" fill="#475569" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">~400K | 50–200M MACs | ~3.7% EER</text>
+  <circle cx="645.0" cy="443.4" r="14.5" fill="#f97316" fill-opacity="0.80" stroke="#c2410c" stroke-width="2" filter="url(#shadow2)"/>
+  <line x1="645.0" y1="457.9" x2="605.3" y2="505.9" stroke="#c2410c" stroke-width="1.2" opacity="0.65"/>
+  <text x="605.3" y="518.9" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0f172a" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">ECAPA-TDNNLite</text>
+  <text x="605.3" y="533.9" text-anchor="middle" font-size="10.8" fill="#475569" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">~1.0M | 11–50M FLOPs | ~2.9% EER</text>
+  <circle cx="694.0" cy="429.7" r="17.9" fill="#8b5cf6" fill-opacity="0.80" stroke="#6d28d9" stroke-width="2" filter="url(#shadow2)"/>
+  <line x1="694.0" y1="411.8" x2="694.0" y2="298.9" stroke="#6d28d9" stroke-width="1.2" opacity="0.65"/>
+  <text x="694.0" y="278.9" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0f172a" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">MobileNetV2 / AM-1D</text>
+  <text x="694.0" y="293.9" text-anchor="middle" font-size="10.8" fill="#475569" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">~1.5M | 80–300M MACs | ~3.2% EER</text>
+  <circle cx="796.5" cy="520.2" r="21.5" fill="#ef4444" fill-opacity="0.80" stroke="#b91c1c" stroke-width="2" filter="url(#shadow2)"/>
+  <line x1="796.5" y1="498.7" x2="796.5" y2="385.7" stroke="#b91c1c" stroke-width="1.2" opacity="0.65"/>
+  <text x="796.5" y="365.7" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0f172a" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">FastResNet34</text>
+  <text x="796.5" y="380.7" text-anchor="middle" font-size="10.8" fill="#475569" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">3.5M | 1.2G MACs | 1.22% EER</text>
+  <circle cx="865.7" cy="518.9" r="22.5" fill="#dc2626" fill-opacity="0.80" stroke="#991b1b" stroke-width="2" filter="url(#shadow2)"/>
+  <line x1="865.7" y1="496.3" x2="929.4" y2="319.4" stroke="#991b1b" stroke-width="1.2" opacity="0.65"/>
+  <text x="929.4" y="299.4" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0f172a" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">ECAPA-TDNN (C=512)</text>
+  <text x="929.4" y="314.4" text-anchor="middle" font-size="10.8" fill="#475569" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">6.2M | ~2G MACs | 1.25% EER</text>
+  <circle cx="1019.9" cy="537.1" r="23.8" fill="#991b1b" fill-opacity="0.80" stroke="#450a0a" stroke-width="2" filter="url(#shadow2)"/>
+  <line x1="1019.9" y1="513.3" x2="1019.9" y2="438.3" stroke="#450a0a" stroke-width="1.2" opacity="0.65"/>
+  <text x="1019.9" y="418.3" text-anchor="middle" font-size="12.5" font-weight="700" fill="#0f172a" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">ECAPA-TDNN (C=1024)</text>
+  <text x="1019.9" y="433.3" text-anchor="middle" font-size="10.8" fill="#475569" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">22.2M | ~4G MACs | 0.85% EER</text>
+  <circle cx="198.6" cy="192.0" r="16.8" fill="#10b981" opacity="0.22"/>
+  <circle cx="198.6" cy="192.0" r="10.8" fill="#10b981" stroke="#065f46" stroke-width="3" filter="url(#shadow2)"/>
+  <text x="222.6" y="184.0" text-anchor="start" font-size="12.5" font-weight="700" fill="#065f46" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">YOUR Stage-2 Embedder</text>
+  <text x="222.6" y="199.0" text-anchor="start" font-size="10.8" fill="#047857" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">8.40% open-set EER (AUC 0.969) | 8.75% owner</text>
+  <text x="222.6" y="213.0" text-anchor="start" font-size="10.8" fill="#334155" paint-order="stroke" stroke="#ffffff" stroke-width="4" stroke-linejoin="round">25.0K params | 4.25M MACs | 42.9 KB int8 | 109 ms ESP32-S3</text>
+  <text x="88" y="654" font-size="11" fill="#64748b">Notes: Your Stage-2 Embedder is 8x–890x smaller than mainstream SV models (LibriSpeech ~251 speakers; 0/63 unseen TTS FA &amp; 100% live IRL accept after 'M').</text>
+  <text x="88" y="670" font-size="11" fill="#64748b">Competitors reflect published VoxCeleb1-O / edge SV literature benchmarks. Bubble diameter scales logarithmically with MACs/FLOPs.</text>
+</svg>

@@ -1,0 +1,79 @@
+{
+  "device": "Seeed Studio XIAO ESP32-S3 (240 MHz Xtensa LX7, TFLM + ESP-NN int8, -O2)",
+  "warmup_runs": 5,
+  "timed_runs": 30,
+  "results": [
+    {
+      "name": "stage1_baseline",
+      "stage": 1,
+      "stem": "Conv2d 3x3 s=(1,1) + MaxPool 2x2",
+      "macs": 2304848,
+      "int8_bytes": 37552,
+      "arena_mem": "SRAM",
+      "arena_used_bytes": 100556,
+      "mean_ms": 63.467,
+      "p95_ms": 63.478,
+      "mmac_s": 36.32
+    },
+    {
+      "name": "stage1_stride2x2",
+      "stage": 1,
+      "stem": "Conv2d 3x3 s=(2,2) (no stem pool)",
+      "macs": 1786448,
+      "int8_bytes": 35888,
+      "arena_mem": "SRAM",
+      "arena_used_bytes": 81212,
+      "mean_ms": 27.440,
+      "p95_ms": 27.446,
+      "mmac_s": 65.10
+    },
+    {
+      "name": "stage2_baseline_psram",
+      "stage": 2,
+      "stem": "Conv2d 3x3 s=(1,1) + MaxPool 2x2",
+      "macs": 4245888,
+      "int8_bytes": 42904,
+      "arena_mem": "PSRAM",
+      "arena_used_bytes": 149580,
+      "mean_ms": 108.051,
+      "p95_ms": 108.057,
+      "mmac_s": 39.29
+    },
+    {
+      "name": "stage2_baseline_sram",
+      "stage": 2,
+      "stem": "Conv2d 3x3 s=(1,1) + MaxPool 2x2",
+      "macs": 4245888,
+      "int8_bytes": 42904,
+      "arena_mem": "SRAM",
+      "arena_used_bytes": 149580,
+      "mean_ms": 95.585,
+      "p95_ms": 95.596,
+      "mmac_s": 44.42
+    },
+    {
+      "name": "stage2_stride2x1_sram",
+      "stage": 2,
+      "stem": "Conv2d 3x3 s=(2,1) + MaxPool (1,2)",
+      "macs": 3727488,
+      "int8_bytes": 40656,
+      "arena_mem": "SRAM",
+      "arena_used_bytes": 121212,
+      "mean_ms": 60.281,
+      "p95_ms": 60.287,
+      "mmac_s": 61.83
+    },
+    {
+      "name": "stage2_stride2x2_sram",
+      "stage": 2,
+      "stem": "Conv2d 3x3 s=(2,2) (no stem pool)",
+      "macs": 3468288,
+      "int8_bytes": 40464,
+      "arena_mem": "SRAM",
+      "arena_used_bytes": 121100,
+      "mean_ms": 41.821,
+      "p95_ms": 41.828,
+      "mmac_s": 82.93
+    }
+  ]
+}
